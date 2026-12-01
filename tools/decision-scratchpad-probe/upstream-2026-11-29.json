@@ -1,0 +1,59 @@
+{
+  "checked": "2026-11-29",
+  "method": "Compare file Git OIDs; use LFS SHA256 OIDs for large payloads. Recursive trees cover all listed files, not README text only.",
+  "models": [
+    {
+      "model": "laya",
+      "changes": [
+        {
+          "path": "README.md",
+          "old": "6f12a6607b90687e9c2142bb761af998cbb30a55",
+          "new": "141c2e4ccd6f9f0020d98e69999f9ff949b20b81"
+        }
+      ],
+      "identical_files": 38,
+      "repo": "convaiinnovations/laya",
+      "previous_revision": "fd4f9dbcf4fde222fd43174bdd4c3b08b789e4e1",
+      "current_revision": "ad9acb9735027bc4eabc1dfb2a15d58bfec0c772",
+      "previous_tree_url": "https://huggingface.co/api/models/convaiinnovations/laya/tree/fd4f9dbcf4fde222fd43174bdd4c3b08b789e4e1?recursive=true",
+      "current_tree_url": "https://huggingface.co/api/models/convaiinnovations/laya/tree/ad9acb9735027bc4eabc1dfb2a15d58bfec0c772?recursive=true"
+    },
+    {
+      "model": "pocket-dec",
+      "changes": [
+        {
+          "path": "README-cn.md",
+          "old": "08489248187f69e3341316043f8d7e71076b9839",
+          "new": "81671c39efdc3076914716503cdad675b103c297"
+        },
+        {
+          "path": "README.md",
+          "old": "5c33ba09f57b1a21516ba97eafb4a5ccd7c46218",
+          "new": "becf0a0ca23c2e2d9b2dc0d25e294e4419a5dc4c"
+        }
+      ],
+      "identical_files": 19,
+      "repo": "taobao-mnn/MNN-Pocket-0.3B-Dec",
+      "previous_revision": "dfbe0aed3abd4caed175b883a4b462ed35184fad",
+      "current_revision": "7d5b512f3fe579418c45a77b178da39273b2a114",
+      "previous_tree_url": "https://huggingface.co/api/models/taobao-mnn/MNN-Pocket-0.3B-Dec/tree/dfbe0aed3abd4caed175b883a4b462ed35184fad?recursive=true",
+      "current_tree_url": "https://huggingface.co/api/models/taobao-mnn/MNN-Pocket-0.3B-Dec/tree/7d5b512f3fe579418c45a77b178da39273b2a114?recursive=true"
+    },
+    {
+      "model": "glide",
+      "changes": [
+        {
+          "path": "README.md",
+          "old": "d710896a141470bda0adecc42c977caf6112f0ae",
+          "new": "99feb2e517b3ce236f53897bcf70df9c17c45922"
+        }
+      ],
+      "identical_files": 24,
+      "repo": "fastino/GLiDE-0.4B",
+      "previous_revision": "6bda7ab91aeb36dcad6d27828a8871e548c7fc71",
+      "current_revision": "16fb9d63cc34d1b4b5a1fb7cbf2d9d4a3dd5ad71",
+      "previous_tree_url": "https://huggingface.co/api/models/fastino/GLiDE-0.4B/tree/6bda7ab91aeb36dcad6d27828a8871e548c7fc71?recursive=true",
+      "current_tree_url": "https://huggingface.co/api/models/fastino/GLiDE-0.4B/tree/16fb9d63cc34d1b4b5a1fb7cbf2d9d4a3dd5ad71?recursive=true"
+    }
+  ]
+}
