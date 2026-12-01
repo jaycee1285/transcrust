@@ -31,7 +31,8 @@ const PARAKEET_TDT_INT4_FILES: &[(&str, &str)] = &[
     ("vocab.txt", "vocab.txt"),
 ];
 
-const DEFAULT_PARAKEET_DIR: &str = "parakeet-tdt-0.6b-v3-int4";
+/// The Ultra encoder with int8 activations (w4a8), John's keeper since 2026-12-01.
+const DEFAULT_PARAKEET_DIR: &str = "parakeet-tdt-0.6b-v3-int4-w4a8";
 const PARAKEET_VOCAB_FILE: &str = "vocab.txt";
 const GRANITE_TOKENIZER_FILE: &str = "tokenizer.json";
 const NEMOTRON_TOKENS_FILE: &str = "tokens.txt";

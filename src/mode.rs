@@ -79,15 +79,24 @@ pub fn discover_modes(config_path: Option<&str>) -> Vec<Mode> {
         .collect()
 }
 
-/// The name the tray and the fuzzel picker show. Capture is in the name because
-/// it is the one thing about a route you cannot see from the engine.
-///
-/// No quantisation: one export per engine is installed, and the fuzzel picker is
-/// sized to the longest label. `--doctor` still prints the directory.
+/// The name the tray and fuzzel picker show. Nemotron's two exports use John's
+/// requested names; both retain toggle capture. Other routes name capture too.
+/// `--doctor` still prints the model directory.
 fn menu_label(model: &InstalledModel, capture: Capture) -> String {
     match (model.kind, capture) {
         (ModelKind::Parakeet, Capture::Hold) => "Parakeet PTT".to_string(),
-        (ModelKind::Nemotron, Capture::Toggle) => "Nemotron Toggle".to_string(),
+        (ModelKind::Nemotron, Capture::Toggle) => {
+            if model
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("-pact"))
+            {
+                "Nemotron [pact]".to_string()
+            } else {
+                "Nemotron".to_string()
+            }
+        }
         (ModelKind::Phonon, Capture::Toggle) => "Phonon 2.5 Toggle".to_string(),
         (ModelKind::Granite, Capture::Toggle) => "Granite 5 Toggle".to_string(),
         _ => model.label.clone(),
@@ -316,7 +325,7 @@ mod capture_tests {
     }
 
     #[test]
-    fn menu_labels_name_the_capture() {
+    fn menu_labels_keep_requested_names() {
         let label = |kind, raw| menu_label(&installed(kind, raw), default_capture(kind));
         assert_eq!(
             label(ModelKind::Parakeet, "Parakeet TDT (int4)"),
@@ -324,11 +333,23 @@ mod capture_tests {
         );
         assert_eq!(
             label(ModelKind::Nemotron, "Nemotron Speech Streaming EN (int4)"),
-            "Nemotron Toggle"
+            "Nemotron"
         );
         assert_eq!(
             label(ModelKind::Granite, "Granite Speech 5 TurboCTC (int8)"),
             "Granite 5 Toggle"
         );
+    }
+
+    #[test]
+    fn pact_is_a_distinct_nemotron_choice_with_toggle_and_raw_text() {
+        let mut model = installed(ModelKind::Nemotron, "Nemotron Speech Streaming EN (int4)");
+        model.path = PathBuf::from("/models/nemotron-speech-en-0.6b-1120ms-int4-pact");
+        let capture = default_capture(model.kind);
+        assert_eq!(menu_label(&model, capture), "Nemotron [pact]");
+        assert_eq!(capture, Capture::Toggle);
+        assert_eq!(profile_for(model.kind), Profile::Raw);
+        model.path = PathBuf::from("/models/nemotron-speech-en-0.6b-onnx-1120ms-int4");
+        assert_eq!(menu_label(&model, capture), "Nemotron");
     }
 }

@@ -1,6 +1,101 @@
 # Model registry
 
-Maintained 2026-11-19. Read this before model selection, downloads, update
+## December 1 keepers: Parakeet w4a8, Nemotron [pact], Phonon (native / C compact)
+
+John, 12-01: "Keeps: parakeet w4a8, phonon, nemotron pact." Phonon = `-native` (desktop)
+plus `-c-compact` (phone). Deleted from `~/syncthing/models/`: the original Nemotron export,
+Aug `ebe59e5a` and its compact crop, Bark Plus. Desktop links w4a8 and Pact only;
+`DEFAULT_PARAKEET_DIR` is the w4a8 folder. mopvox has three modes (Parakeet → w4a8,
+Nemotron [pact], Phonon → C compact); retired saved modes map to their replacement.
+bloey's diarizer reads Pact's `filterbank.bin` (byte-identical to the original's).
+**Still on disk:** `parakeet-tdt-0.6b-v3-int4` and `phonon-2.5-english-c`, because dayshade
+and voxlin load them by name; delete after those apps are repointed.
+
+### Pact packaging
+
+John accepted the fast original-checkpoint derivative's approximately 468 MB
+native peak versus the original's 752 MB, with the documented six word edits
+relative to original ASR, and requested `Nemotron [pact]` beside `Nemotron` in
+both apps. This supersedes the earlier experimental hold from promotion.
+
+**Installed:** `~/syncthing/models/nemotron-speech-en-0.6b-1120ms-int4-pact/`
+(340 MB, copied to new inodes from the protected `/tmp/transcrust-nemotron-f32-control-20261130/`
+candidate; payload hashes match; `SHA256SUMS`, honest `README.md`, `SOURCE-MANIFEST.json`).
+`config.json` carries `runtime.memory_profile=low`, `runtime.prepacking=true` and
+`encoder.chunk_mel_frames=112`. Desktop symlink in `~/.local/share/transcrust/models/`.
+Normal loader (`transcrust --asr-memory`, 143 s take): peak 526 MB, cold 20.0 s,
+warm 18.3 s; both texts byte-identical to the archived candidate. The installed
+original is unchanged. Desktop `--doctor` lists `Nemotron [pact]` and `Nemotron`;
+mopvox APK `~/syncthing/mopvox/mopvox-nemotron-pact-2026-12-01.apk`. Human smoke pending.
+
+Private write-up and 391 verified evidence files are at
+`~/syncthing/transcrust-work/nemotron-repack-2026-11-30/`. At John's request,
+125 failed/redundant temporary payloads were removed after archival; metadata,
+recipes and the final Pact source remain. Both e5 siblings are retained while
+the keeper choice is unanswered. The e5 compact graph is a lossless positional
+crop and is distinct from Pact's six-edit result.
+
+## Phonon 2.5 same-checkpoint memory (2026-11-29)
+
+Phonon 2.5's separate same-checkpoint memory trial is documented in
+[the ASR memory report](tools/phone-model-review/phonon-memory-2026-11-29.md).
+No Phonon weights were replaced: desktop native Rust/mimalloc passed the
+six-second active and repeated-drop 350 MB gates; the optional C packed-decoder
+patch removes 69.8 MB of startup expansion. A November 30 lossless subsampler
+allocation patch then reduced the native process to 268.0 MB for six seconds
+and 308.4 MB for a complete 30-second take, over three load/decode/unload cycles.
+It preserves whole-take normalization and full attention; 205 subsampler and
+three complete encoder comparisons were FP32 bit-identical, and speech token
+ID/frame/duration sequences matched. Phone whole-process acceptance remains
+open. No capture cuts or model values were changed.
+[Whole-take follow-up](tools/phone-model-review/phonon-subsample-memory-2026-11-30.md).
+
+The rebuilt desktop worker subsequently measured 312.3 MB over three
+six-second load/decode/unload cycles, returning to 28–29 MB after release.
+A 30-second replay through its existing six-second windows peaked at
+357.9 MB and returned to 24 MB. John accepted that RAM result on November 30:
+the 350 MB target was approximate. Speech output remained stable, with zero
+swap. Idle unload/reload also preserved the output.
+[Application worker evidence](tools/phone-model-review/asr-worker-memory-2026-11-30.md).
+
+Returned phone measurements do **not** meet the approximate whole-process goal:
+packed/read reached 578.2 MB sampled RSS+swap on a 49.72-second take, settling
+to 249–259 MB after close. Different recordings prevent a paired comparison
+with the legacy and mmap cases. The C bundle also retains representation
+overhead: about 255 MB versus the original 177 MB container. A lossless compact
+C-storage trial is pending; no recognition or memory gain is claimed for it.
+[Phone evidence and WAV-reader defect](tools/phone-model-review/phone-asr-memory-2026-11-30.md).
+
+The combined lossless compact C format and 64-query attention workspace then
+measured 229.1 MB native peak over three whole-30-second cycles, with all six
+speech/token/timing-alignment outputs matching the prior C reference. Fifty-seven
+synthetic encoder comparisons were bit-identical. This is not an Android result.
+[Attention and combined evidence](tools/phone-model-review/phonon-attention-memory-2026-12-01.md).
+
+## Nemotron compact streaming (2026-11-29)
+
+Local format-only variant of `nvidia/nemotron-speech-streaming-en-0.6b` revision
+`ebe59e5a`, using the November 25 pointwise-INT4 Aug export at
+`~/syncthing/models/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4`.
+Delivered separately to
+`~/syncthing/models/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4-compact`.
+The 42,159,833-byte encoder graph embeds a 40,955,904-byte FP32 positional table;
+retaining its exact 167 streaming rows reduces the graph to 1,888,700 bytes.
+Graph SHA256 `b014ed903c401400479203383e94bee5fb006936061f5c243e13cab8a5a44824`.
+Other source payloads are SHA256-identical. Total bundle 348,360,158 bytes.
+
+This variant supports at most 14 current encoder frames plus the fixed 70-frame
+cache (the app's 1120 ms chunks, 121 mel frames including frontend context).
+A separate dynamic Gather bounds check rejects oversized calls. No precision,
+acoustic weights, tokenizer, attention recipe or license was changed. Twenty-three
+recurrent zero/random encoder cases and next-cache tensors were bit-identical,
+including 1120/560-shaped inputs and short tails; an oversized call was rejected.
+The installed desktop loader completed a 3-second WAV through the normal streaming
+path. Desktop inference showed no speed gain; phone load/RAM/dictation remain a
+human gate. No installed default or source model was replaced.
+Reproducer and measured results: [tools/nemotron-export/README.md](tools/nemotron-export/README.md).
+
+Maintained 2026-11-29. Read this before model selection, downloads, update
 checks, quantization or cleanup. `AGENTS.md` includes it in the agent read order.
 `TASKBOARD.md` owns scheduling and acceptance. The linked experiment reports
 contain measurements. Update this registry whenever a model is introduced,
@@ -28,8 +123,8 @@ checkpoints need the same frozen correction/ASR comparisons before promotion.
 
 | Repository | Last upstream check | Review baseline and next check |
 |---|---|---|
-| [fastino/GLiDE-0.4B](https://huggingface.co/fastino/GLiDE-0.4B) | 2026-11-19, HEAD `6bda7ab91aeb36dcad6d27828a8871e548c7fc71` | Same HEAD as November 10 review. Next decision-model trial in the research queue. [Review](decision-model-review-2026-11-10-glide.md). |
-| [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya) | 2026-11-19, HEAD `fd4f9dbcf4fde222fd43174bdd4c3b08b789e4e1` | Compared with `85cc74ddae6109077ebe2853a9b3077fb6606a78`. Only README changed. English, multilingual and typed-decisions weight hashes, tokenizers, configs and code match. Local correction testing remains open. |
+| [fastino/GLiDE-0.4B](https://huggingface.co/fastino/GLiDE-0.4B) | 2026-11-29, HEAD `16fb9d63cc34d1b4b5a1fb7cbf2d9d4a3dd5ad71` | Compared recursive Git/LFS blob IDs against November 19 `6bda7ab91aeb36dcad6d27828a8871e548c7fc71`: README only; checkpoint, readout, tokenizers, configs and source unchanged. Research inference remains open. [Review](decision-model-review-2026-11-10-glide.md). |
+| [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya) | 2026-11-29, HEAD `ad9acb9735027bc4eabc1dfb2a15d58bfec0c772` | Compared recursive Git/LFS blob IDs against November 19 `fd4f9dbcf4fde222fd43174bdd4c3b08b789e4e1`: README only; English, multilingual and typed-decisions checkpoints, tokenizers, configs and source unchanged. Classic English research trial below. New SDK default Vega is distinct from these classic checkpoints. |
 | [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) | 2026-11-19, HEAD `73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b` | Same upstream HEAD. Source of the installed local INT4 export. The old exporter recorded no exact source revision. |
 
 For a quick upstream check, run `git ls-remote <repository URL> HEAD`. A changed
@@ -117,8 +212,12 @@ Installed artifact SHA256 values, checked 2026-11-11:
 | [microsoft/VibeVoice-ASR-Streaming-1.5B](https://huggingface.co/microsoft/VibeVoice-ASR-Streaming-1.5B) | Evaluated and removed. Export research remains in `tools/vibevoice-export/`. Previously cited external postmortem directory was absent at November11 inventory. |
 | [superwhisper/s1-mini](https://huggingface.co/superwhisper/s1-mini) | Optional readability/normalization route, separate from acoustic transcription. |
 
-The newly proposed Nemotron checkpoint still has no supplied URL/path. Do not
-substitute a guessed checkpoint for that pending request.
+The formerly unlinked Nemotron checkpoint was identified and tested in the
+November 24–25 quant study: NVIDIA revision `ebe59e5a` (August 5), exported locally
+with 1120/560 ms contexts. The phone comparison uses the 1120 ms pointwise-INT4
+bundle at `~/syncthing/models/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4/`.
+See the compact streaming variant recorded below; the older shameez-derived
+installed bundle remains a separate model identity.
 
 ## Decision models and correction experiments
 
@@ -231,3 +330,201 @@ including scripts, JSON metadata and saved cards, with build outputs, runtime
 logs and Git internals excluded. Named repository IDs from downloader scripts,
 installed manifests and the discussion were added separately. Related-only
 entries retain their limited status rather than borrowing another model's test.
+
+## 2026-11-29 decision trials
+
+Scratchpad review; research only. Trial payloads and logs are staged under
+`/tmp/transcrust-decision-trials-20261129/`, outside Cargo and the household repo tree.
+
+- [labqoat/qev-0.8b](https://huggingface.co/labqoat/qev-0.8b), pinned
+  `9a095f35fe0e27a888cfed9eb1517718dc9dc59e`: Apache-2.0, Qwen3.5 0.8B
+  typed decision checkpoint; native upstream PyTorch CPU trial completed on all 132 frozen rows.
+  Home: `qev/` below the trial directory.
+- [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya), current
+  `ad9acb9735027bc4eabc1dfb2a15d58bfec0c772`: Apache-2.0, classic English
+  root plus bundled multilingual and typed-decisions checkpoints. Compare actual
+  blobs against `fd4f9dbcf4fde222fd43174bdd4c3b08b789e4e1` before inference.
+  Trial homes: `laya/`, `laya-typed/`, `laya-multilingual/` below the trial directory.
+- [taobao-mnn/MNN-Pocket-0.3B](https://huggingface.co/taobao-mnn/MNN-Pocket-0.3B),
+  `48fae9c0be6ec505e80f36f69b8ba21097f9f822`: general generative base; distinct
+  from the already tested Dec checkpoint. Current Dec HEAD
+  `7d5b512f3fe579418c45a77b178da39273b2a114`; compare with tested
+  `dfbe0aed3abd4caed175b883a4b462ed35184fad` before rerunning.
+- [fastino/GLiDE-0.4B](https://huggingface.co/fastino/GLiDE-0.4B), current
+  `16fb9d63cc34d1b4b5a1fb7cbf2d9d4a3dd5ad71`: compare actual blobs and source
+  against `6bda7ab91aeb36dcad6d27828a8871e548c7fc71`. Trial home: `glide/`
+  below the trial directory; preserve LICENSE/NOTICE beside fetched artifacts.
+
+## 2026-11-29 audio and phone trials
+
+New scratchpad candidates registered before payload download. Trial assets live
+outside the repo under `/tmp/transcrust-model-review-2026-11-29/`; originals and
+installed defaults remain intact. Results: `tools/phone-model-review/README.md`.
+
+| Source | Pinned revision | Role / trial home |
+|---|---|---|
+| [moondream/parakeet-redux](https://huggingface.co/moondream/parakeet-redux) | `2bf128600aac4b16946f7ed8372e56117fe5e23b` | Packed ternary ASR, CC-BY-4.0; `redux/`. Photon/Kestrel runtime inspection and paired replay. |
+| [nvidia/NVIDIA-NemotronLabs-RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Port identifies upstream `31f82f2efad1095034492f236e8dac9239ba713b` | Speech enhancement, OpenMDW-1.1; test through unchanged-weight CPU ONNX port below. |
+| [AnWoj/recogecko-reuse-web](https://huggingface.co/AnWoj/recogecko-reuse-web) | `6ef06feb6f7b7e2bcc5ef1db64fb5385673f0454` | RE-USE CPU ONNX plus reference spectral frontend; `reuse/`. |
+| [velddev/Underdog-Bark-3.0-Clean-sherpa-onnx](https://huggingface.co/velddev/Underdog-Bark-3.0-Clean-sherpa-onnx) | `bdcbdca05592e01e075a7a0179fe57ef0ccb50d5` | Int8 TDT ASR, CC-BY-4.0; `bark/`. Separate sherpa graph interface. |
+| [FluidVoice-Labs/fluid-speech-pro-onnx](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx) | `fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581` | Already tested 11-24, not an untested checkpoint. See private quant-study README; `fluid/` if rerun needed. |
+
+### Bark 3.0 Plus (added by John 2026-11-29)
+
+[LoyalAI/Underdog-Bark-3.0-Plus](https://huggingface.co/LoyalAI/Underdog-Bark-3.0-Plus),
+revision `28a7d4234146b0f01c11e0c6b72dfa29028a4758`, CC-BY-NC-4.0.
+Trial home `/tmp/transcrust-model-review-2026-11-29/bark-plus/`. Original packed
+`model.bark` and published Python CPU loader; preserve attribution and distinguish
+its 180 MB download from expanded FP32 runtime memory. Source card names
+ConwayResearch as origin; requested LoyalAI repository is the download identity.
+
+Successful CPU trial (4 threads, exact upstream unpacking to FP32): warm decode
+3 s / 10 s / 30 s audio in 0.518 / 1.124 / 2.880 s, two identical transcripts per
+clip. Load 25.201 s using meta+assign to avoid a duplicate weight copy; peak
+3.11 GiB, parameters 2,508,032,536 bytes. The 179,524,845-byte container passed
+SHA256 `fdd9f1052e4fdead07d71e8cd2138813eb0c209fd6ff8b1b6f47737e1e501857`.
+The native adapter now works on Linux: 315,988,504 bytes of converted C weights,
+212 fused packed five-value matrix records, nine exact int8 tables and four
+seven-symbol FFN matrices retained as FP32 (64 MiB total). A small pinned C
+guard routes those four through the existing FP32 branch instead of ARM's
+prequantized-activation dispatch. Readback verified 273 source linear/table matrices'
+values; all six native exact-mode transcripts matched the FP32 reference byte
+for byte. Native warm 3/10/30 s decode: 0.333/0.939/2.837 s, peak 541 MiB.
+Delivered separately at `~/syncthing/models/bark-plus-3.0-phonon-c` and verified
+through the normal C loader. Phone int8w timing/quality remains a human gate;
+this x86 build reports its exact FP32 panel fallback. No live default changed.
+[Measured trial, provenance and rerun](tools/phone-model-review/bark-plus-trial.md).
+
+Pocket general-base trial home: `/tmp/transcrust-decision-trials-20261129/pocket-base/`.
+The distinct generative formulation uses its upstream chat template, disables
+thinking, and reads constrained A/B/C next-token logits for the same fixed
+keep/name/abstain descriptions. This does not borrow the Dec model's test result.
+
+### Redux ONNX phone route (2026-11-29)
+
+[eschmidbauer/parakeet-redux-onnx](https://huggingface.co/eschmidbauer/parakeet-redux-onnx)
+exporter revision `1c285ba78d6f1880803f65355133a5ad3559a407` supports an exact
+2-bit repack (default 4-bit) of the pinned Redux source above. Local trial export
+home `/tmp/transcrust-model-review-2026-11-29/redux-onnx-2bit/`; source and outputs
+CC-BY-4.0. No extra acoustic model download: export from the original packed
+checkpoint. ORT 1.24.3 tiny-operator checks pass bits 2 and 4, accuracy levels 0
+and 4, on this x86 host; ARM execution/performance remains a phone gate.
+Photon's proprietary `kestrel-kernels==0.7.4` offers Python wheels for Linux ARM,
+macOS ARM, Linux x86 and Windows x86, with no published Android wheel/NDK runtime.
+The ONNX route avoids making that runtime an app dependency.
+
+
+### Decision trial outcome, November 29
+
+[Runner, exact formulation, results and limitations](tools/decision-scratchpad-probe/README.md).
+All three new trials ran all 132 frozen rows; outputs and household replays stay in
+`/tmp/transcrust-decision-trials-20261129/`. No runtime or default changed.
+
+| Checkpoint | 92 synthetic rows: repairs / 28; unwanted / 64 | Current-sentence arm | FP32 CPU peak RSS | Payload SHA256 |
+|---|---|---|---|---|
+| Laya English root | 19; 16 | 6/8 repairs, 12/38 unwanted | 2.781 GiB | `891102d372688fc2a094dac56a384bc537b87c63f21f9f3dac0be2b7cbc8d86c` |
+| Pocket general base, constrained A/B/C next-token prompt | 1; 0 | 0/8 repairs, 0/38 unwanted | 2.428 GiB | `24e182cebe433e9354dc35567d66c655888e7577ca7f6f71cea196a5b7da6276` |
+| qev | 26; 9 | **7/8 repairs, 0/38 unwanted**, 30 abstentions / 46 | 4.592 GiB | `d33a719c0eedc34a530879e3840ddf0a0769b5060a987aed24e84e1170b8beb5` |
+
+The frozen Ultra baseline is 28 repairs, 12 unwanted edits (single sentence:
+8/8 and 4/38). qev trades one missed single-sentence repair for clean preservation;
+neighbor context regresses to nine unwanted edits. Retain that finding for a
+current-production-pipeline check before native or mobile/quantized work. Laya
+lost repairs and preservation overall. Pocket base mostly kept everything; its
+root trial is separate from the rejected Dec pointer-head trial. Phone word errors
+(single / neighbor) are Laya P2/3, Ph4/4; Pocket P3/3, Ph5/5; qev P2/2, Ph4/4, on
+one old 79-word read-aloud. This is not fresh phone acceptance.
+
+GLiDE, all three Laya checkpoints, and Pocket-Dec source/config/tokenizer/weight
+blob rechecks found only README changes against their previous reviewed/tested
+revisions. [Exact Git/LFS comparison evidence](tools/decision-scratchpad-probe/upstream-2026-11-29.json).
+The multilingual and typed-decisions Laya checkpoints were rechecked, not inferred.
+
+### Original Nemotron ASR memory trial (2026-11-29)
+
+**November 30 FP32 activation control (registered before export):** separate
+`/tmp/transcrust-nemotron-f32-control-20261130/` trial starts from the working
+original-Q4/PW4/Q8-decoder control in
+`/tmp/transcrust-original-nemotron-quant/nemotron-original-1120ms-q4-pw4-b128-q8dec`.
+Promote encoder FP16 values exactly to FP32, retaining every Q4 code/zero point,
+1120 ms chunk, frontend and Q8 decoder. Compare default and `accuracy_level=4`
+MatMulNBits CPU routes through the actual native runtime; no download, training,
+installed-file replacement or further weight quantization. Recognition, speed
+and process-memory results determine whether this is useful; no promotion yet.
+
+**Result:** FP32 + prepacking/accuracy 4 substantially beats the slow
+non-prepacked memory-control route, but the full 143-second take runs at roughly
+the original installed model's speed. Native peak fell from 752.3 MB original to
+468.1 MB candidate, with zero swap; this remains above roughly 350 MB. The
+candidate differs from the original by three substitutions and three deletions
+over 198 words, identically on both replays. Ten/30-second outputs matched the
+working control; a full 143-second FP16 control replay also matches the fast
+candidate's entire output exactly. All six differences already existed in that
+control. Restoring the original FP16 decoder reduces the difference to two
+substitutions and one deletion, at 496.4 MB peak. Neither variant passes the
+original-output delivery gate; no model was copied or promoted. Public results and rerun:
+[`fp32-control-2026-11-30.md`](tools/nemotron-export/fp32-control-2026-11-30.md).
+
+One final existing-weight isolation arm replaces the Q8 decoder with the
+original installed FP16 decoder, keeping the fast FP32/PW4 encoder unchanged.
+Its completed full-143-second raw replay reduced but did not eliminate output
+differences. No new quantization or source-file mutation was involved; no
+delivery followed.
+
+The practical target is roughly 350 MB ASR-only total process during load/decode
+and after unload, on desktop and phone; John later accepted 358 MB for Phonon.
+Decisions are outside this trial. The trusted **original** installed bundle is
+`~/syncthing/models/nemotron-speech-en-0.6b-onnx-1120ms-int4`, not the Aug checkpoint.
+Its total is **469,348,202 bytes**; exact local file hashes are in the
+[original manifest](tools/nemotron-export/original-source-2026-11-30.json).
+Published INT4 revision remains unresolved; this is a checked installed identity,
+not a newly inferred upstream pin. Source files were preserved; no download or
+training was performed. The original graph is 1.18 MB, with a 20.48 MB FP16
+position table in external data; the earlier 42 MB graph is the newer Aug export.
+
+**Completed original-checkpoint trials:** cascaded Q4-to-Q2 linears (RTN and HQQ,
+including FFN-only scope), and Q3 stored/runtime-unpacked linears (all and gated
+FFN-only) returned blank speech. Actual native kernel checks excluded tested
+packing/asymmetric-zero/runtime mapping errors; Q3 introduced 20–29% weight RMS
+error against original Q4. These variants are rejected, not promoted. A working
+original-Q4/PW4/Q8-decoder control is 329,885,080 bytes on disk and peaks at
+435,953,664 bytes in the native low-memory probe, with exact 10-second transcript
+parity. It misses the process target and is slow with prepacking disabled.
+The real original worker peaks at 771,977,216 bytes on that clean 10-second input,
+then returns to 47.6–52.9 MB after unload. Unload success is distinct from active
+RAM. [Methods, scopes, exact runtime, results and rerun](tools/nemotron-export/original-memory-2026-11-30.md).
+
+All trial payloads and private speech outputs remain under
+`/tmp/transcrust-original-nemotron-quant/` and the separate FP32 trial home above.
+No lower-bit Nemotron model replaced the original or entered app defaults.
+
+### Phonon 2.5 lossless compact C payload (2026-11-30, registered before conversion)
+
+Named trial home `/tmp/transcrust-phonon-compact-20261130/`. Convert the existing
+Phonon 2.5 C `weights.bin`/`weights.json` locally, without downloading or changing
+the installed bundle. Store five-value signs as five base-three trits per byte
+and magnitude flags only for nonzero signs, in 16-column ×256-input blocks with
+uint32 block offsets. Preserve all represented weights, lo/hi values, float and
+int8 tensors; decode only bounded blocks into the existing packing kernels.
+This addresses the legacy C format's three bits per acoustic weight versus the
+original Fermion encoding. No runtime promotion until all-matrix value/code,
+speech-token, memory and ARM64 compile checks pass.
+
+**Completed compact-format proof:** weights.bin is 187,133,380 bytes versus
+255,253,016 bytes, saving 68,119,636 bytes. All 216 matrices/603,979,776 values,
+int8 weight codes and actual x86 GEMM outputs passed exact parity. All 12
+complete 6/30-second take token sequences matched the original C+CNN path.
+Read-buffer ASR process peaks were 199,933,952 / 240,308,224 bytes, swap 0; after
+close and explicit allocator trim 4.6 / 6.1 MB. These are native desktop probes,
+not whole Android acceptance. ARM64 API 30 shared-library compile/link passed;
+phone parity/RAM remain separate gates. No installed file/default changed.
+[Format, proof, limits and rerun](tools/phone-model-review/phonon-compact-weights-2026-11-30.md).
+
+**December 1 resident-paging trial:** an opt-in owned-read-only-mmap path discards
+encoder weight pages after validation and completed GEMMs. Same compact weights
+and observed 6/30-second tokens; native three-cycle RSS peaks 37.0/65.3 MB, zero
+swap. This does **not** establish roughly 350 MB physical RAM: OS file cache is
+not reclaimed or fully budgeted. The separate delivered phone trial marks
+physical memory unknown; no live default changed. Frozen patch, guards, ARM64
+proof and cache caveat:
+[`phonon-mmap-weights-2026-12-01.md`](tools/phone-model-review/phonon-mmap-weights-2026-12-01.md).
