@@ -1,0 +1,174 @@
+{
+  "source": "/home/john/syncthing/models/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4",
+  "candidate": "/tmp/transcrust-nemotron-compact-20261129/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4-compact-guarded",
+  "threads": 4,
+  "load_s": {
+    "source": 1.6729198269895278,
+    "compact": 1.8672595969983377
+  },
+  "cases": [
+    {
+      "mel_frames": 121,
+      "source_s": 0.12212281301617622,
+      "compact_s": 0.123175487970002,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 14
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.11591855803271756,
+      "compact_s": 0.11577340099029243,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 28
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.1083235859987326,
+      "compact_s": 0.11076675704680383,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 42
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.11577046598540619,
+      "compact_s": 0.11489791597705334,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 56
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.10550277400761843,
+      "compact_s": 0.11345024796901271,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 70
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.11864825699012727,
+      "compact_s": 0.11818776000291109,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 70
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.11004530498757958,
+      "compact_s": 0.11480672197649255,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 70
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.09181711199926212,
+      "compact_s": 0.10053146700374782,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 7
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.07854695100104436,
+      "compact_s": 0.08386427699588239,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 14
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.0851082659792155,
+      "compact_s": 0.08031500899232924,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 21
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.087422383017838,
+      "compact_s": 0.08086832199478522,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 28
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.07499077002285048,
+      "compact_s": 0.07864246296230704,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 35
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.0813368740491569,
+      "compact_s": 0.08354763401439413,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 42
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.08187267498578876,
+      "compact_s": 0.07972789095947519,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 49
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.08165589295094833,
+      "compact_s": 0.08037560404045507,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 56
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.0778505249763839,
+      "compact_s": 0.07979270396754146,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 63
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.08082205400569364,
+      "compact_s": 0.07731741003226489,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 70
+    },
+    {
+      "mel_frames": 65,
+      "source_s": 0.08111924096010625,
+      "compact_s": 0.07647352397907525,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 70
+    },
+    {
+      "mel_frames": 10,
+      "source_s": 0.066740419017151,
+      "compact_s": 0.06697076704585925,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 1
+    },
+    {
+      "mel_frames": 17,
+      "source_s": 0.06979661801597103,
+      "compact_s": 0.063421317958273,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 2
+    },
+    {
+      "mel_frames": 64,
+      "source_s": 0.0837650090106763,
+      "compact_s": 0.0866882759728469,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 9
+    },
+    {
+      "mel_frames": 120,
+      "source_s": 0.10756383097032085,
+      "compact_s": 0.10671938298037276,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 23
+    },
+    {
+      "mel_frames": 121,
+      "source_s": 0.10398092796094716,
+      "compact_s": 0.10765044699655846,
+      "outputs_bit_identical": true,
+      "channel_cache_len": 37
+    }
+  ],
+  "overflow_128_mel_frames_rejected": true,
+  "scope": "exact encoder and recurrent cache parity; no phone speed claim"
+}

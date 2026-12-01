@@ -1,0 +1,54 @@
+{
+  "source": "/home/john/syncthing/models/nemotron-speech-en-0.6b-onnx-1120ms-int4",
+  "files": {
+    "encoder_model.onnx": {
+      "bytes": 1181479,
+      "sha256": "7e1f1f84f787c17c3dcfca003f886d0def4441618f680c982c25d24b7dc7c242"
+    },
+    ".gitattributes": {
+      "bytes": 1639,
+      "sha256": "2ea059bbbb4c117ec8a4993c22de05cca133d82f472ee7cae6dfb1a223880c06"
+    },
+    "encoder_model.onnx.data": {
+      "bytes": 450112512,
+      "sha256": "196a07035c37c141d089605a933b8137ecbbf59391e4cafe3ee64fe6c8d17a6e"
+    },
+    "NOTICE.txt": {
+      "bytes": 2175,
+      "sha256": "064801d9b67b0c00929134fd89dd072f400eae134956801098d4199c8e45affa"
+    },
+    "LICENSE.txt": {
+      "bytes": 10229,
+      "sha256": "ff288192a949362101a69be2f6d2a84900fa8ca63fef629e15482d715ae72962"
+    },
+    "decoder_model.onnx": {
+      "bytes": 9125,
+      "sha256": "416756db1f964f366b258c5288ab4cbd23f268aad08c115e67f16fdc080e495a"
+    },
+    "README.md": {
+      "bytes": 2335,
+      "sha256": "33da28131faefd19fac4d9f0864a9944854a94a863dd38d50b4119ddcb7967a9"
+    },
+    "tokens.txt": {
+      "bytes": 8941,
+      "sha256": "022a31dbf806b6454399afb47b07f9d8b857894132ab1a91a7db94ce77738027"
+    },
+    "preprocessor.config": {
+      "bytes": 136,
+      "sha256": "1ad29132f14843a300fec8844ec7ceca1605836bfc9380945a8befd449e74953"
+    },
+    "filterbank.bin": {
+      "bytes": 131584,
+      "sha256": "219cf29e906c3a1485963959bfe708f410cda746592ffe9b6800acf78436b1a5"
+    },
+    "quantize.py": {
+      "bytes": 1837,
+      "sha256": "d7c1c107cbf75cfdab8950fb287a80ecfaae1b86707ba3c6c1ecf6dee38cc019"
+    },
+    "decoder_model.onnx.data": {
+      "bytes": 17886210,
+      "sha256": "21f2b240995bdbaee5deee59e2662627cb755bbb5a54e0d12024b245877e1cd3"
+    }
+  },
+  "total_bytes": 469348202
+}
