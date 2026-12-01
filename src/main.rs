@@ -1,4 +1,5 @@
 mod audio;
+mod asr_memory;
 mod config;
 mod control;
 mod corpus;
@@ -183,6 +184,32 @@ fn main() {
             // clip banked here is byte-comparable with one banked live.
             let _ = runtime();
             runtime().block_on(run_record());
+            return;
+        }
+        Some("--asr-memory") => {
+            if args.len() < 5 {
+                eprintln!("Usage: transcrust --asr-memory MODEL_DIR WAV OUTPUT_DIR [cycles=3]");
+                std::process::exit(1);
+            }
+            let cycles = args
+                .get(5)
+                .map(|s| s.parse::<usize>())
+                .transpose()
+                .unwrap_or_else(|_| {
+                    eprintln!("invalid cycle count");
+                    std::process::exit(1)
+                })
+                .unwrap_or(3);
+            init_ort_default();
+            if let Err(error) = runtime().block_on(asr_memory::run(
+                std::path::Path::new(&args[2]),
+                std::path::Path::new(&args[3]),
+                std::path::Path::new(&args[4]),
+                cycles,
+            )) {
+                eprintln!("ASR memory probe failed: {error}");
+                std::process::exit(1);
+            }
             return;
         }
         Some("--bench") => {
@@ -537,6 +564,7 @@ fn main() {
                 "  --fix-long <TEXT>           Same, but through the \"— Long\" mode profile first"
             );
             println!("  --wav <WAV...> [--mode M]   Transcribe files offline; write <name>.md beside each");
+            println!("  --asr-memory DIR WAV OUT   Measure ASR load, inference and unload against 350 MB");
             println!("  --normalise [DIR] [--lists]  Clean a transcript on stdin with s1-mini");
             println!(
                 "  --bench <WAV...>            Time every installed engine on the same recordings"
@@ -997,15 +1025,13 @@ async fn run(mut config: config::Config, run_mode: RunMode) {
                             let outcome = if same_model {
                                 Ok(transcription.clone())
                             } else {
-                                build_service(&target.model, &config)
+                                build_service(&target.model, &config).and_then(|service| {
+                                    transcription.shutdown()?;
+                                    Ok(service)
+                                })
                             };
                             match outcome {
                                 Ok(service) => {
-                                    // Two modes over one model share a service, so
-                                    // only a real model change has anything to free.
-                                    if !same_model {
-                                        transcription.shutdown();
-                                    }
                                     transcription = service;
                                     active_engine = next;
                                     let _ = active_engine_tx.send(active_engine);
@@ -1095,16 +1121,13 @@ async fn run(mut config: config::Config, run_mode: RunMode) {
                 let outcome = if same_model {
                     Ok(transcription.clone())
                 } else {
-                    build_service(&target.model, &config)
+                    build_service(&target.model, &config).and_then(|service| {
+                        transcription.shutdown()?;
+                        Ok(service)
+                    })
                 };
                 match outcome {
                     Ok(service) => {
-                        // Free the outgoing model now rather than waiting out
-                        // `idle_timeout_secs`: holding both is 2.3 GB measured,
-                        // and the worker already has an unload path to take.
-                        if !same_model {
-                            transcription.shutdown();
-                        }
                         transcription = service;
                         active_engine = requested;
                         let _ = active_engine_tx.send(active_engine);

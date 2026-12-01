@@ -16,7 +16,16 @@ struct Inner {
     dir: String,
     idle: u64,
     window_seconds: u32,
-    tx: Mutex<Option<mpsc::Sender<Job>>>,
+    tx: Mutex<Option<Worker>>,
+}
+struct Worker {
+    tx: mpsc::Sender<Command>,
+    thread: std::thread::JoinHandle<()>,
+    ready: bool,
+}
+enum Command {
+    Transcribe(Job),
+    Shutdown,
 }
 struct Job {
     observer: Observer,
@@ -64,21 +73,51 @@ impl PhononService {
             }),
         })
     }
-    pub fn shutdown(&self) {
-        if let Ok(mut tx) = self.inner.tx.lock() {
-            *tx = None;
-        }
-    }
-    fn worker(&self, observer: &Observer) -> Result<mpsc::Sender<Job>, String> {
+    pub fn shutdown(&self) -> Result<(), String> {
         let mut slot = self.inner.tx.lock().map_err(|e| e.to_string())?;
-        if let Some(tx) = &*slot {
-            return Ok(tx.clone());
+        if let Some(worker) = slot.as_ref() {
+            if !worker.ready && !worker.thread.is_finished() {
+                let _ = worker.tx.send(Command::Shutdown);
+                return Err(
+                    "Phonon is still loading; stop requested, retry after it releases".into(),
+                );
+            }
+        }
+        if let Some(worker) = slot.take() {
+            let _ = worker.tx.send(Command::Shutdown);
+            drop(worker.tx);
+            worker
+                .thread
+                .join()
+                .map_err(|_| "Phonon worker failed during shutdown")?;
+        }
+        Ok(())
+    }
+    fn worker(
+        &self,
+        observer: &Observer,
+    ) -> Result<std::sync::MutexGuard<'_, Option<Worker>>, String> {
+        let mut slot = self.inner.tx.lock().map_err(|e| e.to_string())?;
+        if let Some(worker) = &*slot {
+            if !worker.thread.is_finished() {
+                return if worker.ready {
+                    Ok(slot)
+                } else {
+                    Err(
+                        "previous Phonon load is still stopping; no second model was started"
+                            .into(),
+                    )
+                };
+            }
+        }
+        if let Some(worker) = slot.take() {
+            let _ = worker.thread.join();
         }
         let (tx, rx) = mpsc::channel();
         let (ready, wait) = mpsc::channel();
         let inner = self.inner.clone();
         let observer = observer.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("transcrust-phonon".into())
             .spawn(move || {
                 let start = Instant::now();
@@ -101,22 +140,47 @@ impl PhononService {
                 let _ = ready.send(Ok(()));
                 let mut last = Instant::now();
                 loop {
-                    match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(job) => {
+                    let command = match rx.recv_timeout(Duration::from_secs(1)) {
+                        Ok(command) => command,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if last.elapsed() <= Duration::from_secs(inner.idle) {
+                                continue;
+                            }
+                            // Enqueue holds the same lock through send. Check
+                            // once more under it before closing an idle worker.
+                            // Never block on the lock: shutdown may hold it
+                            // while waiting for this thread to finish.
+                            let Ok(gate) = inner.tx.try_lock() else {
+                                continue;
+                            };
+                            match rx.try_recv() {
+                                Ok(command) => command,
+                                Err(_) => {
+                                    drop(rx);
+                                    drop(gate);
+                                    drop(model);
+                                    crate::transcription::reclaim_unloaded_asr_memory();
+                                    observer.phase("worker.idle", "Phonon model unloaded");
+                                    break;
+                                }
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            drop(model);
+                            crate::transcription::reclaim_unloaded_asr_memory();
+                            observer.phase("worker.unload", "Phonon model dropped on switch");
+                            break;
+                        }
+                    };
+                    match command {
+                        Command::Transcribe(job) => {
                             let result = transcribe_job(&model, &job);
                             let _ = job.reply.send(result);
                             last = Instant::now();
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if last.elapsed() > Duration::from_secs(inner.idle) {
-                                if let Ok(mut slot) = inner.tx.lock() {
-                                    *slot = None;
-                                }
-                                observer.phase("worker.idle", "Phonon model unloaded");
-                                break;
-                            }
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        Command::Shutdown => {
+                            drop(model);
+                            crate::transcription::reclaim_unloaded_asr_memory();
                             observer.phase("worker.unload", "Phonon model dropped on switch");
                             break;
                         }
@@ -124,10 +188,27 @@ impl PhononService {
                 }
             })
             .map_err(|e| e.to_string())?;
-        wait.recv_timeout(Duration::from_secs(30))
-            .map_err(|e| format!("Phonon startup: {e}"))??;
-        *slot = Some(tx.clone());
-        Ok(tx)
+        *slot = Some(Worker {
+            tx,
+            thread,
+            ready: false,
+        });
+        match wait.recv_timeout(Duration::from_secs(30)) {
+            Ok(Ok(())) => {
+                slot.as_mut().unwrap().ready = true;
+                Ok(slot)
+            }
+            outcome => {
+                let _ = slot.as_ref().unwrap().tx.send(Command::Shutdown);
+                Err(match outcome {
+                    Ok(Err(error)) => error,
+                    Err(error) => {
+                        format!("Phonon startup: {error}; worker remains tracked until release")
+                    }
+                    Ok(Ok(())) => unreachable!(),
+                })
+            }
+        }
     }
     pub async fn transcribe(
         &self,
@@ -137,7 +218,6 @@ impl PhononService {
     ) -> Result<String, String> {
         let mut audio = Some(rx);
         for _ in 0..2 {
-            let tx = self.worker(&observer)?;
             let (reply, wait) = oneshot::channel();
             let job = Job {
                 observer: observer.clone(),
@@ -146,11 +226,17 @@ impl PhononService {
                 window_seconds: self.inner.window_seconds,
                 reply,
             };
-            match tx.send(job) {
+            let sent = {
+                let worker = self.worker(&observer)?;
+                worker.as_ref().unwrap().tx.send(Command::Transcribe(job))
+            };
+            match sent {
                 Ok(()) => return wait.await.map_err(|e| e.to_string())?,
-                Err(mpsc::SendError(job)) => {
+                Err(mpsc::SendError(Command::Transcribe(job))) => {
                     audio = Some(job.rx);
+                    self.shutdown()?;
                 }
+                Err(mpsc::SendError(Command::Shutdown)) => unreachable!(),
             }
         }
         Err("Phonon worker exited before capture".into())
@@ -247,6 +333,79 @@ fn transcribe_job(model: &Phonon, job: &Job) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_releases_asr_before_return_even_with_a_spare_sender() {
+        let owned_model = Arc::new(());
+        let released = Arc::downgrade(&owned_model);
+        let (tx, rx) = mpsc::channel();
+        let spare_sender = tx.clone();
+        let thread = std::thread::spawn(move || {
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Ok(Command::Shutdown)
+            ));
+            drop(owned_model);
+        });
+        let service = PhononService {
+            inner: Arc::new(Inner {
+                dir: String::new(),
+                idle: 60,
+                window_seconds: 6,
+                tx: Mutex::new(Some(Worker {
+                    tx,
+                    thread,
+                    ready: true,
+                })),
+            }),
+        };
+        service.shutdown().unwrap();
+        assert!(released.upgrade().is_none(), "model outlived shutdown");
+        assert!(spare_sender.send(Command::Shutdown).is_err());
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn timed_out_load_stays_tracked_until_the_worker_exits() {
+        let (tx, rx) = mpsc::channel();
+        let (release, loading) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            loading.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(matches!(rx.recv().unwrap(), Command::Shutdown));
+        });
+        let service = PhononService {
+            inner: Arc::new(Inner {
+                dir: String::new(),
+                idle: 60,
+                window_seconds: 6,
+                tx: Mutex::new(Some(Worker {
+                    tx,
+                    thread,
+                    ready: false,
+                })),
+            }),
+        };
+        assert!(service.shutdown().is_err());
+        assert!(service.inner.tx.lock().unwrap().is_some());
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !service
+            .inner
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .thread
+            .is_finished()
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        service.shutdown().unwrap();
+        assert!(service.inner.tx.lock().unwrap().is_none());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "local model and banked take; replays at microphone pace without injection"]
     async fn paced_capture_preserves_transcript_and_audio() {

@@ -310,14 +310,14 @@ impl Nemotron {
 
         // Feed the cache forward. Doing this after the reads above keeps the
         // borrow of `outputs` alive only as long as it has to be.
-        cache.channel = extract4(
+        copy_cache4(
             &outputs,
             self.layout.channel_next.as_str(),
-            cache.channel.dim(),
+            &mut cache.channel,
         )?;
-        cache.time = extract4(&outputs, self.layout.time_next.as_str(), cache.time.dim())?;
+        copy_cache4(&outputs, self.layout.time_next.as_str(), &mut cache.time)?;
         if let Ok((_, lens)) = outputs[self.layout.len_next.as_str()].try_extract_tensor::<i64>() {
-            cache.len = Array1::from_vec(vec![lens.first().copied().unwrap_or(0)]);
+            cache.len[0] = lens.first().copied().unwrap_or(0);
         }
         Ok(encodings)
     }
@@ -458,15 +458,31 @@ fn extract3(outputs: &ort::session::SessionOutputs, name: &str) -> Result<Array3
     Array3::from_shape_vec(dims, data.to_vec()).map_err(|e| format!("failed to shape {name}: {e}"))
 }
 
-fn extract4(
+fn copy_cache4(
     outputs: &ort::session::SessionOutputs,
     name: &str,
-    dims: (usize, usize, usize, usize),
-) -> Result<Array4<f32>, String> {
+    cache: &mut Array4<f32>,
+) -> Result<(), String> {
     let (_, data) = outputs[name]
         .try_extract_tensor::<f32>()
         .map_err(|e| format!("{name} was not float: {e}"))?;
-    Array4::from_shape_vec(dims, data.to_vec()).map_err(|e| format!("failed to shape {name}: {e}"))
+    if data.len() != cache.len() {
+        return Err(format!(
+            "unexpected {name} cache length: {} != {}",
+            data.len(),
+            cache.len()
+        ));
+    }
+    // Keep the fixed cache allocation. Replacing it each chunk briefly held a
+    // second 7 MB channel array and left those freed pages in the Rust allocator.
+    // An identity output can alias the input; it already contains the right bytes.
+    if data.as_ptr() != cache.as_ptr() {
+        cache
+            .as_slice_mut()
+            .ok_or("non-contiguous Nemotron cache")?
+            .copy_from_slice(data);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -505,6 +521,34 @@ mod tests {
         // `0.6b` must not read as a duration, and neither may `int4`.
         let dir = export_dir("nemotron-speech-streaming-en-0.6b-int4");
         assert_eq!(Tuning::for_export(&dir).chunk_frames, CHUNK_MEL_FRAMES);
+    }
+
+    #[test]
+    fn low_memory_runtime_profile_requires_an_explicit_bundle_opt_in() {
+        let dir = export_dir("nemotron-1120ms-runtime-profile");
+        for (runtime, low, prepacking) in [
+            ("{}", false, false),
+            (r#"{"memory_profile":"low"}"#, true, false),
+            (r#"{"memory_profile":"low","prepacking":true}"#, true, true),
+            (
+                r#"{"memory_profile":"unknown","prepacking":true}"#,
+                false,
+                false,
+            ),
+        ] {
+            std::fs::write(
+                dir.join("config.json"),
+                format!(r#"{{"encoder":{{"chunk_mel_frames":112}},"runtime":{runtime}}}"#),
+            )
+            .unwrap();
+            let tuning = Tuning::for_export(&dir);
+            assert_eq!(tuning.chunk_frames, 112);
+            assert_eq!(tuning.no_prepack, low && !prepacking);
+            assert_eq!(tuning.device_initializers, low);
+            assert_eq!(tuning.no_mem_pattern, low);
+            assert_eq!(tuning.no_cpu_arena, low);
+            assert_eq!(tuning.intra_threads, if low { 4 } else { 0 });
+        }
     }
 
     #[test]
@@ -691,6 +735,10 @@ pub struct Tuning {
     pub no_prepack: bool,
     pub device_initializers: bool,
     pub no_mem_pattern: bool,
+    /// Research memory gate: release operator scratch instead of retaining a CPU arena.
+    pub no_cpu_arena: bool,
+    /// Zero preserves ORT's default; the memory probe fixes this across variants.
+    pub intra_threads: usize,
     pub chunk_frames: usize,
 }
 
@@ -700,6 +748,8 @@ impl Default for Tuning {
             no_prepack: false,
             device_initializers: false,
             no_mem_pattern: false,
+            no_cpu_arena: false,
+            intra_threads: 0,
             chunk_frames: CHUNK_MEL_FRAMES,
         }
     }
@@ -714,11 +764,35 @@ impl Tuning {
     /// quietly. In order: `encoder.chunk_mel_frames` from `config.json`; a
     /// `<n>ms` in the directory name (`…-1120ms-int4` → 112); the 560 ms default.
     pub fn for_export(dir: &Path) -> Self {
+        // Only newly marked trial bundles opt in. The installed original's
+        // runtime defaults stay intact; these flags trade retained ORT scratch
+        // for a lower footprint, with four threads fixed across comparisons.
+        let (low_memory, prepacking) = std::fs::read_to_string(dir.join("config.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .map(|config| {
+                let low = config
+                    .pointer("/runtime/memory_profile")
+                    .and_then(|v| v.as_str())
+                    == Some("low");
+                let prepack = config
+                    .pointer("/runtime/prepacking")
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                (low, low && prepack)
+            })
+            .unwrap_or_default();
         Self {
+            // FP32 W4A8 needs prepacking for its fast CPU kernel. This explicit
+            // per-bundle override retains the other low-memory settings.
+            no_prepack: low_memory && !prepacking,
+            device_initializers: low_memory,
+            no_mem_pattern: low_memory,
+            no_cpu_arena: low_memory,
+            intra_threads: if low_memory { 4 } else { 0 },
             chunk_frames: chunk_frames_from_config(dir)
                 .or_else(|| chunk_frames_from_dir_name(dir))
                 .unwrap_or(CHUNK_MEL_FRAMES),
-            ..Self::default()
         }
     }
 
@@ -739,6 +813,18 @@ impl Tuning {
             builder = builder
                 .with_memory_pattern(false)
                 .map_err(|e| format!("failed to disable memory pattern: {e}"))?;
+        }
+        if self.no_cpu_arena {
+            builder = builder
+                .with_execution_providers([ort::ep::CPU::default()
+                    .with_arena_allocator(false)
+                    .build()])
+                .map_err(|e| format!("failed to disable CPU arena: {e}"))?;
+        }
+        if self.intra_threads > 0 {
+            builder = builder
+                .with_intra_threads(self.intra_threads)
+                .map_err(|e| format!("failed to set CPU threads: {e}"))?;
         }
         Ok(builder)
     }

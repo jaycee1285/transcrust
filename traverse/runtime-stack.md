@@ -198,6 +198,13 @@ The full pipeline changes and replay limits are in `pipeline-2026-11-14.md`.
   on the outgoing service, releasing it instead of retaining both models until
   the idle timeout. Two profiles over the same model keep the resident service.
   An idle resident service still has its ordinary 60s unload policy.
+  **November 30:** Phonon and Nemotron retain and join their worker threads
+  before completing a switch; a timed-out load remains tracked until release.
+  Idle expiry shares the enqueue lock and rechecks pending work before exit.
+  After model drop, unused system/mimalloc pages are purged. Phonon measured
+  312 MB peak over six-second cycles and 358 MB over a longer replay (accepted
+  by John), returning to 24–29 MB after unload. See the
+  [ASR worker measurements](../tools/phone-model-review/asr-worker-memory-2026-11-30.md).
 - The submenu is hidden when fewer than two models are installed.
 - **The job timeout belongs to the engine, not to `main`.**
   `TranscriptionService::timeout()` is per-engine rather than a global

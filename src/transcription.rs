@@ -3,6 +3,23 @@ use std::sync::mpsc;
 use crate::model::ModelKind;
 use crate::observe::Observer;
 
+/// Return freed ASR pages after the model and its ORT sessions have been dropped.
+/// Rust uses mimalloc; ORT also owns allocations from the system allocator.
+/// A measured Nemotron drop left 517 MB resident until both allocators purged.
+pub(crate) fn reclaim_unloaded_asr_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    unsafe extern "C" {
+        fn mi_collect(force: bool);
+    }
+    // These APIs release unused pages only; live allocations are unaffected.
+    unsafe {
+        mi_collect(true);
+    }
+}
+
 #[derive(Clone)]
 pub enum TranscriptionService {
     Parakeet(crate::parakeet::ParakeetService),
@@ -72,14 +89,22 @@ impl TranscriptionService {
     /// concurrent on a 16 GB machine, and a larger saving than any session
     /// tuning flag produced.
     ///
-    /// Only safe to call on a service the main loop has just replaced, and
-    /// only when the incoming mode uses a *different* model directory — two
+    /// Call before replacing a service, and only when the incoming mode uses
+    /// a *different* model directory — two
     /// modes over one model share a service, so shutting it down would unload
-    /// the engine that was just switched to.
-    pub fn shutdown(&self) {
+    /// the engine that was just switched to. Phonon and Nemotron wait for the
+    /// worker to finish releasing its model; a still-loading worker stays
+    /// tracked and refuses a switch until it has stopped.
+    pub fn shutdown(&self) -> Result<(), String> {
         match self {
-            Self::Parakeet(service) => service.shutdown(),
-            Self::Granite(service) => service.shutdown(),
+            Self::Parakeet(service) => {
+                service.shutdown();
+                Ok(())
+            }
+            Self::Granite(service) => {
+                service.shutdown();
+                Ok(())
+            }
             Self::Nemotron(service) => service.shutdown(),
             Self::Phonon(service) => service.shutdown(),
         }
