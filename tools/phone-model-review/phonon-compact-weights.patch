@@ -1,0 +1,313 @@
+--- a/csrc/blas.c
++++ b/csrc/blas.c
+@@ -835,12 +835,90 @@
+     }
+ }
+ 
++/* Bounded base-three decoder. The tiny tables depend only on byte codes, never model values.
++ * Trit order: low radix digit first, k-major then16 columns; flags consume ONLY nonzero signs. */
++static pthread_once_t compact_lut_once = PTHREAD_ONCE_INIT;
++static unsigned short compact_sign_lut[243];
++static unsigned char compact_count_lut[243], compact_flag_lut[243][32];
++static void compact_lut_init(void)
++{
++    for (int v = 0; v < 243; v++) {
++        unsigned int digits = v; int code[5], count = 0;
++        for (int j = 0; j < 5; j++) {
++            code[j] = digits % 3; digits /= 3;
++            compact_sign_lut[v] |= code[j] << (2 * j);
++            count += code[j] != 1;
++        }
++        compact_count_lut[v] = count;
++        for (int bits = 0; bits < 32; bits++) {
++            int rank = 0;
++            for (int j = 0; j < 5; j++) if (code[j] != 1)
++                compact_flag_lut[v][bits] |= ((bits >> rank++) & 1) << j;
++        }
++    }
++}
++
++/* Reject malformed byte codes or a mismatched variable flag span before any decode. */
++int p2_fv_validate_record(const unsigned char *record, size_t bytes)
++{
++    if (bytes < 820 || bytes > 1332) return 0;
++    pthread_once(&compact_lut_once, compact_lut_init);
++    int count = 0;
++    for (int g = 0; g < 819; g++) {
++        if (record[g] >= 243) return 0;
++        count += compact_count_lut[record[g]];
++    }
++    if (record[819] >= 3) return 0; /* one real final trit, four zero padding trits */
++    count += record[819] != 1;
++    return bytes == 820 + (size_t)(count + 7) / 8;
++}
++
++void p2_fv_decode_block(const FiveValueB *b, int panel, int block,
++                        unsigned char signs[1024], unsigned char flags[512])
++{
++    pthread_once(&compact_lut_once, compact_lut_init);
++    size_t index = (size_t)panel * b->compact_kblocks + block;
++    const unsigned char *record = b->compact + b->compact_offsets[index];
++    const unsigned char *high = record + 820;
++    memset(signs, 0, 1024); memset(flags, 0, 512);
++    int rank = 0;
++    for (int g = 0; g < 819; g++) {
++        int i = g * 5, v = record[g], count = compact_count_lut[v];
++        unsigned int packed = (unsigned int)compact_sign_lut[v] << (2 * (i & 3));
++        signs[i >> 2] |= packed;
++        signs[(i >> 2) + 1] |= packed >> 8;
++        unsigned int bits = 0;
++        if (count) {
++            bits = high[rank >> 3] >> (rank & 7);
++            if ((rank & 7) + count > 8) bits |= (unsigned int)high[(rank >> 3) + 1] << (8 - (rank & 7));
++        }
++        packed = (unsigned int)compact_flag_lut[v][bits & 31] << (i & 7);
++        flags[i >> 3] |= packed;
++        if ((i & 7) > 3) flags[(i >> 3) + 1] |= packed >> 8;
++        rank += count;
++    }
++    signs[1023] |= record[819] << 6;
++    if (record[819] != 1) flags[511] |= ((high[rank >> 3] >> (rank & 7)) & 1) << 7;
++}
++
+ /* Expand a [kb × NR] slice of five-value B, rows k0.., columns col..col+15, into fp32 rows of stride ldp.
+  * mag = lo + flag · (hi − lo) is exact: lo, hi are fp16 values held in fp32, their difference is exact in fp32, and
+  * lo + (hi − lo) rounds back to hi. So the expansion reproduces {0, ±lo, ±hi} bit for bit. */
+ static inline void pack_B_panel_fv(const FiveValueB *b, int N, int k0, int col,
+                                    float *pack, int ldp, int kb)
+ {
++    if (b->compact) {
++        unsigned char signs[1024], flags[512];
++        for (int done = 0; done < kb;) {
++            int k = k0 + done, within = k % 256;
++            int rows = kb - done < 256 - within ? kb - done : 256 - within;
++            p2_fv_decode_block(b, col / 16, k / 256, signs, flags);
++            FiveValueB local = { signs, flags, b->lo + col, b->hi + col, NULL, NULL, NULL, 0 };
++            pack_B_panel_fv(&local, 16, within, 0, pack + (size_t)done * ldp, ldp, rows);
++            done += rows;
++        }
++        return;
++    }
+     const int sign_stride = N / 4, flag_stride = N / 8;
+ #if P2_NEON
+     const uint8x16_t rep4 = {0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3};
+@@ -921,6 +999,14 @@
+ /* One five-value weight, expanded – for the no-buffer fallback. */
+ static inline float fv_weight(const FiveValueB *b, int N, int k, int n)
+ {
++    if (b->compact) {
++        unsigned char signs[1024], flags[512];
++        p2_fv_decode_block(b, n / 16, k / 256, signs, flags);
++        int i = (k % 256) * 16 + n % 16;
++        int code = (signs[i >> 2] >> (2 * (i & 3))) & 3;
++        int flag = (flags[i >> 3] >> (i & 7)) & 1;
++        return (float)(code - 1) * (flag ? b->hi[n] : b->lo[n]);
++    }
+     int code = (b->signs[(size_t)k * (N / 4) + (n >> 2)] >> (2 * (n & 3))) & 3;
+     int flag = (b->flags[(size_t)k * (N / 8) + (n >> 3)] >> (n & 7)) & 1;
+     return (float)(code - 1) * (flag ? b->hi[n] : b->lo[n]);
+@@ -1207,6 +1293,18 @@
+ /* Rows [k0, k0 + kb) of one 16-column five-value panel → S and T planes, [kb/4 quads][16 cols][4 k]. */
+ static void pack_fv_panel(const FiveValueB *b, int N, int k0, int kb, int col, signed char *S, signed char *T)
+ {
++    if (b->compact) {
++        unsigned char signs[1024], flags[512];
++        for (int done = 0; done < kb;) {
++            int k = k0 + done, within = k % 256;
++            int rows = kb - done < 256 - within ? kb - done : 256 - within;
++            p2_fv_decode_block(b, col / 16, k / 256, signs, flags);
++            FiveValueB local = { signs, flags, b->lo + col, b->hi + col, NULL, NULL, NULL, 0 };
++            pack_fv_panel(&local, 16, within, rows, 0, S + (size_t)done * 16, T + (size_t)done * 16);
++            done += rows;
++        }
++        return;
++    }
+     for (int kq = 0; kq < kb / 4; kq++) {
+         int k = k0 + 4 * kq;
+         int8x16x4_t s4, t4;
+@@ -1223,6 +1321,18 @@
+  * to be scaled by hi[n] / 127. lo lands on a 127-step grid of hi (≤ hi/254 off); the signs and hi stay exact. */
+ static void pack_fv_codes_panel(const FiveValueB *b, int N, int k0, int kb, int col, int8x16_t clo, signed char *P)
+ {
++    if (b->compact) {
++        unsigned char signs[1024], flags[512];
++        for (int done = 0; done < kb;) {
++            int k = k0 + done, within = k % 256;
++            int rows = kb - done < 256 - within ? kb - done : 256 - within;
++            p2_fv_decode_block(b, col / 16, k / 256, signs, flags);
++            FiveValueB local = { signs, flags, b->lo + col, b->hi + col, NULL, NULL, NULL, 0 };
++            pack_fv_codes_panel(&local, 16, within, rows, 0, clo, P + (size_t)done * 16);
++            done += rows;
++        }
++        return;
++    }
+     const int8x16_t v127 = vdupq_n_s8(127);
+     for (int kq = 0; kq < kb / 4; kq++) {
+         int k = k0 + 4 * kq;
+--- a/csrc/blas.h
++++ b/csrc/blas.h
+@@ -42,7 +42,14 @@
+     const float         *lo;     /* [N] */
+     const float         *hi;     /* [N] */
+     const signed char   *codes;  /* optional: the int8w codes pre-packed for the kernel (p2_fv_pack_codes), or NULL */
++    const unsigned char *compact; /* panel-major KC256 records: 820 trit bytes + nonzero flags */
++    const unsigned int  *compact_offsets; /* relative record offsets, with end sentinel */
++    int compact_kblocks;
+ } FiveValueB;
++
++/* Decode one full 256x16 record into bounded legacy planes. No model-wide expansion. */
++int p2_fv_validate_record(const unsigned char *record, size_t bytes);
++void p2_fv_decode_block(const FiveValueB *b, int panel, int block, unsigned char signs[1024], unsigned char flags[512]);
+ 
+ /* The int8w codes of a whole five-value weight – sign · (flag ? 127 : round(127 · lo/hi)) – packed as the kernel
+  * reads them: per 16-column panel, [K/4 quads][16 cols][4 k], panels consecutive; K × N bytes. With it in
+--- a/csrc/phonon2.h
++++ b/csrc/phonon2.h
+@@ -123,6 +123,9 @@
+     const unsigned char *flags;    /* P2_W_FV:  [K, N/8]  bit (n&7) set → magnitude hi[n], clear → lo[n] */
+     const float         *lo, *hi;  /* P2_W_FV:  [N] */
+     signed char         *codes;    /* P2_W_FV:  the int8w codes pre-packed for the kernel (p2_cache_codes), or NULL */
++    const unsigned char *compact;
++    const unsigned int  *compact_offsets;
++    int compact_kblocks;
+ } Weight;
+ 
+ typedef struct {
+--- a/csrc/tensor_ops.c
++++ b/csrc/tensor_ops.c
+@@ -32,7 +32,7 @@
+     int K = W->K, N = W->N;
+     switch (W->kind) {
+     case P2_W_FV: {
+-        FiveValueB b = { W->signs, W->flags, W->lo, W->hi, W->codes };
++        FiveValueB b = { W->signs, W->flags, W->lo, W->hi, W->codes, W->compact, W->compact_offsets, W->compact_kblocks };
+         p2_sgemm_fvb(M, N, K, alpha, A, K, &b, beta, C, N);
+         break;
+     }
+@@ -49,7 +49,7 @@
+ {
+     switch (W->kind) {
+     case P2_W_FV: {
+-        FiveValueB b = { W->signs, W->flags, W->lo, W->hi, W->codes };
++        FiveValueB b = { W->signs, W->flags, W->lo, W->hi, W->codes, W->compact, W->compact_offsets, W->compact_kblocks };
+         p2_sgemm_fvb_q8a(A->M, W->N, W->K, alpha, A, &b, beta, C, W->N);
+         break;
+     }
+--- a/csrc/weights.c
++++ b/csrc/weights.c
+@@ -24,7 +24,7 @@
+ 
+ /* ── Manifest entries ────────────────────────────────────────────────────── */
+ 
+-typedef enum { DT_F32 = 0, DT_I8 = 8, DT_FV = 5 } DType;
++typedef enum { DT_F32 = 0, DT_I8 = 8, DT_FV = 5, DT_FVC = 6 } DType;
+ 
+ typedef struct {
+     char     *name;
+@@ -32,6 +32,7 @@
+     DType     dtype;
+     long long offset, numel;
+     long long scales_offset, signs_offset, flags_offset, lo_offset, hi_offset;
++    long long compact_offset, compact_bytes, compact_index_offset;
+     long long shape[4];
+     int       ndim;
+ } WEntry;
+@@ -141,6 +142,7 @@
+             if (i < 0) return -1;
+             if (key_is(v, vl, "int8")) e->dtype = DT_I8;
+             else if (key_is(v, vl, "five_value")) e->dtype = DT_FV;
++            else if (key_is(v, vl, "five_value_compact")) e->dtype = DT_FVC;
+             else e->dtype = DT_F32;
+         } else if (key_is(k, kl, "format")) {   /* "_meta": the layout the converter wrote, checked after parsing */
+             const char *v; int vl;
+@@ -178,6 +180,9 @@
+             else if (key_is(k, kl, "flags_offset"))  e->flags_offset = ll;
+             else if (key_is(k, kl, "lo_offset"))     e->lo_offset = ll;
+             else if (key_is(k, kl, "hi_offset"))     e->hi_offset = ll;
++            else if (key_is(k, kl, "compact_offset")) e->compact_offset = ll;
++            else if (key_is(k, kl, "compact_bytes")) e->compact_bytes = ll;
++            else if (key_is(k, kl, "compact_index_offset")) e->compact_index_offset = ll;
+         }
+     }
+ }
+@@ -252,7 +257,7 @@
+ 
+ static int in_range(const Manifest *mf, long long off, size_t bytes)
+ {
+-    return off >= 0 && (size_t)off + bytes <= mf->size;
++    return off >= 0 && (size_t)off <= mf->size && bytes <= mf->size - (size_t)off;
+ }
+ 
+ /* Float arrays are read as float: the offset must be 4-byte aligned as well (the converter aligns every tensor to
+@@ -264,7 +269,7 @@
+ 
+ static const char *dtype_name(DType d)
+ {
+-    return d == DT_I8 ? "int8" : d == DT_FV ? "five_value" : "float32";
++    return d == DT_I8 ? "int8" : d == DT_FV ? "five_value" : d == DT_FVC ? "five_value_compact" : "float32";
+ }
+ 
+ /* fp32 tensor with exactly `numel` elements. */
+@@ -297,6 +302,35 @@
+     }
+     size_t KN = (size_t)K * N;
+     switch (e->dtype) {
++    case DT_FVC: {
++        size_t blocks = (size_t)(N / 16) * (K / 256);
++        if (K % 256 || N % 16 || e->compact_bytes < 0 ||
++            !in_range(mf, e->compact_offset, (size_t)e->compact_bytes) ||
++            !in_range_f32(mf, e->compact_index_offset, (blocks + 1) * sizeof(unsigned int)) ||
++            !in_range_f32(mf, e->lo_offset, N * sizeof(float)) ||
++            !in_range_f32(mf, e->hi_offset, N * sizeof(float))) {
++            fprintf(stderr, "weights: '%s' compact shape/ranges invalid\n", name); mf->errors++; return;
++        }
++        const unsigned char *data = (const unsigned char *)mf->base + e->compact_offset;
++        const unsigned int *offsets = (const unsigned int *)(mf->base + e->compact_index_offset);
++        if (offsets[0] != 0 || offsets[blocks] != (unsigned long long)e->compact_bytes) {
++            fprintf(stderr, "weights: '%s' compact index endpoints invalid\n", name); mf->errors++; return;
++        }
++        for (size_t bi = 0; bi < blocks; bi++) {
++            size_t begin = offsets[bi], end = offsets[bi + 1];
++            if (begin > end || end > (size_t)e->compact_bytes || end - begin < 820 || end - begin > 1332) {
++                fprintf(stderr, "weights: '%s' compact record range invalid\n", name); mf->errors++; return;
++            }
++            if (!p2_fv_validate_record(data + begin, end - begin)) {
++                fprintf(stderr, "weights: '%s' compact trits/flags invalid\n", name); mf->errors++; return;
++            }
++        }
++        w->kind = P2_W_FV;
++        w->compact = data; w->compact_offsets = offsets; w->compact_kblocks = K / 256;
++        w->lo = (const float *)(mf->base + e->lo_offset);
++        w->hi = (const float *)(mf->base + e->hi_offset);
++        break;
++    }
+     case DT_FV:
+         if (N % 16 != 0 ||
+             !in_range(mf, e->signs_offset, KN / 4) || !in_range(mf, e->flags_offset, KN / 8) ||
+@@ -394,7 +428,7 @@
+     for (int i = 0; i < P2_N_FV; i++) {
+         Weight *w = fv[i];
+         if (w->kind != P2_W_FV || w->codes) continue;
+-        FiveValueB b = { w->signs, w->flags, w->lo, w->hi, NULL };
++        FiveValueB b = { w->signs, w->flags, w->lo, w->hi, NULL, w->compact, w->compact_offsets, w->compact_kblocks };
+         w->codes = p2_fv_pack_codes(&b, w->K, w->N);
+         if (!w->codes) break;   /* no int8 path, or out of memory: the rest keeps expanding the planes */
+         bytes += (size_t)w->K * w->N;
+@@ -427,7 +461,7 @@
+      * one without "_meta" at all, is refused here rather than read as garbage. */
+     const WEntry *meta = find_entry(&mf, "_meta");
+     const char *format = meta && meta->format ? meta->format : "(none)";
+-    if (strcmp(format, P2_WEIGHTS_FORMAT) != 0) {
++    if (strcmp(format, P2_WEIGHTS_FORMAT) != 0 && strcmp(format, "phonon-2-c-compact-v1") != 0) {
+         fprintf(stderr, "%s: weights format \"%s\", this engine reads \"%s\"; fetch the matching archive "
+                         "(scripts/get_weights.sh) or rebuild with convert_weights.py\n", label, format, P2_WEIGHTS_FORMAT);
+         free_entries(&mf);
+@@ -439,7 +473,7 @@
+ 
+     int n_fv = 0, n_i8 = 0;
+     for (int i = 0; i < mf.n; i++) {
+-        if (mf.entries[i].dtype == DT_FV) n_fv++;
++        if (mf.entries[i].dtype == DT_FV || mf.entries[i].dtype == DT_FVC) n_fv++;
+         else if (mf.entries[i].dtype == DT_I8) n_i8++;
+     }
+     if (p2_verbose)

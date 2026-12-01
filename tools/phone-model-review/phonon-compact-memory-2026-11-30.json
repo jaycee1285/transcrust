@@ -1,0 +1,60 @@
+{
+  "6": {
+    "takes": 6,
+    "all_tokens_equal_reference": true,
+    "peak_rss_bytes": 199933952,
+    "all_swap_zero": true,
+    "loads_seconds": [
+      0.210237,
+      0.215743,
+      0.212301
+    ],
+    "decodes_seconds": [
+      0.945139,
+      0.839105,
+      0.975178,
+      1.00042,
+      1.053014,
+      0.802912
+    ],
+    "closed_bytes": [
+      12800000,
+      12578816,
+      12574720
+    ],
+    "closed_trim_bytes": [
+      4624384,
+      4632576,
+      4628480
+    ]
+  },
+  "30": {
+    "takes": 6,
+    "all_tokens_equal_reference": true,
+    "peak_rss_bytes": 240308224,
+    "all_swap_zero": true,
+    "loads_seconds": [
+      0.215251,
+      0.222052,
+      0.203618
+    ],
+    "decodes_seconds": [
+      3.809693,
+      3.839931,
+      3.039225,
+      2.879473,
+      3.091241,
+      2.9909
+    ],
+    "closed_bytes": [
+      16351232,
+      16363520,
+      16363520
+    ],
+    "closed_trim_bytes": [
+      6144000,
+      6148096,
+      6144000
+    ]
+  }
+}

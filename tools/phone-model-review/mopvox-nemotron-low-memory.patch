@@ -1,0 +1,81 @@
+--- a/core/src/main/kotlin/mopvox/Nemotron.kt
++++ b/core/src/main/kotlin/mopvox/Nemotron.kt
+@@ -5,6 +5,7 @@
+ import ai.onnxruntime.OrtSession
+ import ai.onnxruntime.TensorInfo
+ import java.io.File
++import org.json.JSONObject
+ import java.nio.ByteBuffer
+ import java.nio.ByteOrder
+ import java.nio.FloatBuffer
+@@ -36,6 +37,9 @@
+     private val layout: Layout,
+     private val frontend: Frontend,
+     private val chunkFrames: Int,
++    val memoryProfile: String,
++    val intraThreads: Int,
++    val prepacking: Boolean,
+ ) : AutoCloseable {
+ 
+     /** One toggled capture: `transcribe_job`'s drain loop and tail. Feed 16 kHz mono. */
+@@ -361,8 +365,7 @@
+          * `encoder.chunk_mel_frames` from `config.json`; a `<n>ms` in the
+          * directory name (`…-1120ms-int4` → 112); the 560 ms default.
+          *
+-         * The config read is a plain regex rather than a JSON parse: core carries
+-         * no JSON dependency, and the key appears once.
++         * Missing configuration falls back to the directory's export duration.
+          */
+         fun chunkFramesForExport(dir: File): Int =
+             chunkFramesFromConfig(dir) ?: chunkFramesFromDirName(dir) ?: CHUNK_MEL_FRAMES
+@@ -381,12 +384,40 @@
+             .mapNotNull { part -> part.removeSuffix("ms").takeIf { it != part }?.toIntOrNull() }
+             .firstOrNull { it >= 10 }
+             ?.let { it / 10 }
++        private fun runtimeForExport(dir: File): JSONObject? = runCatching {
++            JSONObject(File(dir, "config.json").readText()).optJSONObject("runtime")
++        }.getOrNull()
++
++        private fun memoryProfile(runtime: JSONObject?): String =
++            if (runtime?.optString("memory_profile") == "low") "low" else "default"
++
++        private fun prepackingEnabled(runtime: JSONObject?, profile: String): Boolean =
++            profile != "low" || runtime?.optBoolean("prepacking", false) == true
++
++        /** Explicit opt-in only: existing bundles keep their original session options. */
++        fun memoryProfileForExport(dir: File): String = memoryProfile(runtimeForExport(dir))
++
++        fun prepackingForExport(dir: File): Boolean = runtimeForExport(dir).let {
++            prepackingEnabled(it, memoryProfile(it))
++        }
++
+         fun load(dir: File, intraThreads: Int = 0, chunkFrames: Int = chunkFramesForExport(dir)): Nemotron {
+             val missing = missing(dir)
+             require(missing.isEmpty()) { "missing ${missing.joinToString()} in ${dir.path}" }
+             val env = OrtEnvironment.getEnvironment()
++            val runtime = runtimeForExport(dir)
++            val memoryProfile = memoryProfile(runtime)
++            val prepacking = prepackingEnabled(runtime, memoryProfile)
++            val sessionThreads = if (memoryProfile == "low") 4 else intraThreads
+             val opts = OrtSession.SessionOptions().apply {
+-                if (intraThreads > 0) setIntraOpNumThreads(intraThreads)
++                if (sessionThreads > 0) setIntraOpNumThreads(sessionThreads)
++                if (memoryProfile == "low") {
++                    // Avoid persistent packed copies and arenas for the marked RAM trial.
++                    addConfigEntry("session.disable_prepacking", if (prepacking) "0" else "1")
++                    setCPUArenaAllocator(false)
++                    setMemoryPatternOptimization(false)
++                    addConfigEntry("session.use_device_allocator_for_initializers", "1")
++                }
+             }
+             try {
+                 val encoder = env.createSession(File(dir, ENCODERS.first { File(dir, it).isFile }).path, opts)
+@@ -396,7 +427,7 @@
+                     vocabulary(File(dir, "tokens.txt")),
+                     Layout.detect(encoder),
+                     Frontend.load(File(dir, "filterbank.bin")),
+-                    chunkFrames,
++                    chunkFrames, memoryProfile, sessionThreads, prepacking,
+                 )
+             } finally {
+                 opts.close()

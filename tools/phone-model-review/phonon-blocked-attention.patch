@@ -1,0 +1,129 @@
+--- a/csrc/encoder.c
++++ b/csrc/encoder.c
+@@ -14,6 +14,7 @@
+ #include <string.h>
+ #include <math.h>
+ #include <stdatomic.h>
++#include <limits.h>
+ 
+ #if (defined(__aarch64__) || defined(__ARM_NEON)) && !defined(P2_SCALAR)
+   #include <arm_neon.h>
+@@ -34,7 +35,7 @@
+ }
+ 
+ /* Bump-allocator workspace for the conformer blocks: carved per sub-function, reset between them. */
+-typedef struct { float *buf; size_t cap; } CfmWS;
++typedef struct { float *buf; size_t cap; int query_rows; } CfmWS;
+ typedef struct { float *buf; size_t off; } WSA;
+ 
+ static float *ws_get(WSA *a, size_t n)
+@@ -45,10 +46,21 @@
+ }
+ 
+ /* Peak workspace (floats) over the three sub-functions; self-attention dominates. */
+-static size_t conformer_ws_peak(int T)
++static int attention_query_rows(int T)
++{
++    const char *v = getenv("P2_ATTENTION_QUERY_BLOCK");
++    if (!v || !*v) return T;
++    char *end;
++    long n = strtol(v, &end, 10);
++    if (*end || n <= 0 || n > INT_MAX) return T;
++    return n < T ? (int)n : T;
++}
++
++static size_t conformer_ws_peak(int T, int query_rows)
+ {
+     size_t D = P2_D_MODEL, H = P2_N_HEADS, Dh = P2_HEAD_DIM, FF = P2_FF_DIM;
+     size_t t = (size_t)T, L = 2 * t - 1;
++    size_t q = query_rows > 0 && query_rows < T ? (size_t)query_rows : t;
+ 
+     size_t sa = 0;
+     sa += t * D;             /* ln */
+@@ -57,8 +69,8 @@
+     sa += L * D;             /* P */
+     sa += H * t * Dh * 2;    /* K_t, V_h */
+     sa += H * L * Dh;        /* P_t */
+-    sa += H * t * t;         /* ac (becomes the scores in place) */
+-    sa += H * t * L;         /* bd */
++    sa += H * q * t;         /* ac: bounded queries, every key */
++    sa += H * q * L;         /* bd: bounded queries, every relative position */
+     sa += H * t * Dh;        /* attn_h */
+     sa += t * D;             /* attn */
+     sa += t * D;             /* out */
+@@ -460,14 +472,14 @@
+  * Transformer-XL's relative shift written out: query i and key j need relative position i − j, which sits at index
+  * T−1−i+j of bd's row (its 2T−1 positions run from T−1 down to −(T−1)), so every result row is a contiguous window
+  * of a bd row. No padded copy, no shuffle, and the softmax follows in the same pass over the row. */
+-struct scores_args { float *ac; const float *bd; int T; float scale; };
++struct scores_args { float *ac; const float *bd; int T; float scale; int queries, query_start; };
+ 
+ static void combine_softmax(int r0, int r1, void *arg)
+ {
+     struct scores_args *s = (struct scores_args *)arg;
+     int T = s->T, L = 2 * T - 1;
+     for (int r = r0; r < r1; r++) {
+-        int i = r % T;
++        int i = s->query_start + r % s->queries;
+         float *a = s->ac + (size_t)r * T;
+         const float *b = s->bd + (size_t)r * L + (T - 1 - i);
+         int j = 0;
+@@ -542,21 +554,24 @@
+     struct ptrans_args pt = { P, P_t, L };
+     parallel_rows(L, transpose_pos, &pt);
+ 
+-    /* AC = Q_u @ K^T: [H, T, T] */
+-    float *ac = ws_get(&a, (size_t)H * T * T);
+-    heads_gemm(H, T, T, Dh, Q_u, (size_t)T * Dh, Dh, K_t, (size_t)Dh * T, T, ac, (size_t)T * T, T);
+-
+-    /* BD = Q_v @ P^T: [H, T, 2T-1] */
+-    float *bd = ws_get(&a, (size_t)H * T * L);
+-    heads_gemm(H, T, L, Dh, Q_v, (size_t)T * Dh, Dh, P_t, (size_t)Dh * L, L, bd, (size_t)T * L, L);
+-
+-    /* scores = softmax((ac + shift(bd)) / sqrt(Dh)) per row */
+-    struct scores_args sc = { ac, bd, T, 1.0f / sqrtf((float)Dh) };
+-    parallel_rows(H * T, combine_softmax, &sc);
+-
+-    /* attn_h = scores @ V: [H, T, Dh] */
++    /* Only query rows are blocked. Every query still attends to all T keys,
++     * all values and the full relative-position table. No context is cut. */
++    int Q = ws->query_rows > 0 && ws->query_rows < T ? ws->query_rows : T;
++    float *ac = ws_get(&a, (size_t)H * Q * T);
++    float *bd = ws_get(&a, (size_t)H * Q * L);
+     float *attn_h = ws_get(&a, (size_t)H * T * Dh);
+-    heads_gemm(H, T, Dh, T, ac, (size_t)T * T, T, V_h, (size_t)T * Dh, Dh, attn_h, (size_t)T * Dh, Dh);
++    for (int q0 = 0; q0 < T; q0 += Q) {
++        int rows = Q < T - q0 ? Q : T - q0;
++        heads_gemm(H, rows, T, Dh, Q_u + (size_t)q0 * Dh, (size_t)T * Dh, Dh,
++                   K_t, (size_t)Dh * T, T, ac, (size_t)rows * T, T);
++        heads_gemm(H, rows, L, Dh, Q_v + (size_t)q0 * Dh, (size_t)T * Dh, Dh,
++                   P_t, (size_t)Dh * L, L, bd, (size_t)rows * L, L);
++        struct scores_args sc = { ac, bd, T, 1.0f / sqrtf((float)Dh), rows, q0 };
++        parallel_rows(H * rows, combine_softmax, &sc);
++        heads_gemm(H, rows, Dh, T, ac, (size_t)rows * T, T,
++                   V_h, (size_t)T * Dh, Dh,
++                   attn_h + (size_t)q0 * Dh, (size_t)T * Dh, Dh);
++    }
+ 
+     /* Concatenate heads → [T, D], project, add. */
+     if (int8) {
+@@ -669,7 +684,8 @@
+ {
+     float *pe = rel_pos_encoding(T);
+     CfmWS ws;
+-    ws.cap = conformer_ws_peak(T);
++    ws.query_rows = attention_query_rows(T);
++    ws.cap = conformer_ws_peak(T, ws.query_rows);
+     ws.buf = (float *)malloc(ws.cap * sizeof(float));
+ 
+     for (int i = 0; i < P2_N_BLOCKS; i++) {
+@@ -705,7 +721,8 @@
+     float *pe_common = rel_pos_encoding(common_in_len);
+ 
+     CfmWS ws;
+-    ws.cap = conformer_ws_peak(common_in_len);
++    ws.query_rows = attention_query_rows(common_in_len);
++    ws.cap = conformer_ws_peak(common_in_len, ws.query_rows);
+     ws.buf = (float *)malloc(ws.cap * sizeof(float));
+ 
+     for (int ci = 0; ci < n_chunks; ci++) {

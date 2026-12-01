@@ -1,0 +1,167 @@
+diff --git a/csrc/phonon2.h b/csrc/phonon2.h
+--- a/csrc/phonon2.h
++++ b/csrc/phonon2.h
+@@ -113,6 +113,14 @@
+     P2_W_FV  = 5    /* five-value: per column n the weights are {0, ±lo[n], ±hi[n]} */
+ } P2WeightKind;
+ 
++/* Opt-in file-backed paging diagnostics; counters use atomic accesses. */
++typedef struct {
++    int requested, effective;
++    size_t page_size;
++    unsigned long long advice_calls, advised_bytes, failures;
++    int last_errno;
++} P2PagingStats;
++
+ typedef struct {
+     P2WeightKind kind;
+     int K, N;
+@@ -126,6 +134,9 @@
+     const unsigned char *compact;
+     const unsigned int  *compact_offsets;
+     int compact_kblocks;
++    P2PagingStats *paging;
++    const void *evict_addr[2];
++    size_t evict_len[2];
+ } Weight;
+ 
+ typedef struct {
+@@ -216,7 +227,11 @@
+     DecoderWeights dec;
+     void          *map;       /* weights.bin, mapped read-only for this model's lifetime */
+     size_t         map_len;
++    P2PagingStats paging;
+ } P2Model;
++
++void p2_weight_evict(const Weight *w);
++void p2_model_paging_stats(const P2Model *m, P2PagingStats *out);
+ 
+ /* ── Decoder state and output ─────────────────────────────────────────────── */
+ 
+diff --git a/csrc/weights.c b/csrc/weights.c
+--- a/csrc/weights.c
++++ b/csrc/weights.c
+@@ -21,6 +21,7 @@
+ #include <sys/stat.h>
+ #include <fcntl.h>
+ #include <unistd.h>
++#include <errno.h>
+ 
+ /* ── Manifest entries ────────────────────────────────────────────────────── */
+ 
+@@ -43,7 +44,44 @@
+     const char *base;
+     size_t      size;
+     int         errors;
++    P2PagingStats *paging;
+ } Manifest;
++
++void p2_weight_evict(const Weight *w)
++{
++    if (!w->paging || !w->paging->effective) return;
++    for (int i = 0; i < 2; i++) if (w->evict_len[i]) {
++        __atomic_fetch_add(&w->paging->advice_calls, 1, __ATOMIC_RELAXED);
++        if (madvise((void *)w->evict_addr[i], w->evict_len[i], MADV_DONTNEED) != 0) {
++            int error = errno;
++            __atomic_store_n(&w->paging->last_errno, error, __ATOMIC_RELAXED);
++            if (__atomic_fetch_add(&w->paging->failures, 1, __ATOMIC_RELAXED) == 0)
++                fprintf(stderr, "weights: MADV_DONTNEED failed: %s\n", strerror(error));
++        } else __atomic_fetch_add(&w->paging->advised_bytes, w->evict_len[i], __ATOMIC_RELAXED);
++    }
++}
++
++void p2_model_paging_stats(const P2Model *m, P2PagingStats *out)
++{
++    out->requested = m->paging.requested; out->effective = m->paging.effective;
++    out->page_size = m->paging.page_size;
++    out->advice_calls = __atomic_load_n(&m->paging.advice_calls, __ATOMIC_RELAXED);
++    out->advised_bytes = __atomic_load_n(&m->paging.advised_bytes, __ATOMIC_RELAXED);
++    out->failures = __atomic_load_n(&m->paging.failures, __ATOMIC_RELAXED);
++    out->last_errno = __atomic_load_n(&m->paging.last_errno, __ATOMIC_RELAXED);
++}
++
++/* Keep partial boundary pages (and neighboring decoder/scales) resident. The
++ * loader only calls this for validated ranges inside its own read-only mmap. */
++static void eviction_span(Manifest *mf, Weight *w, int i, const void *ptr, size_t bytes)
++{
++    uintptr_t begin = (uintptr_t)ptr, base = (uintptr_t)mf->base;
++    if (begin < base || begin - base > mf->size || bytes > mf->size - (begin - base)) return;
++    size_t page = mf->paging->page_size;
++    uintptr_t end = begin + bytes;
++    begin += (page - begin % page) % page; end -= end % page;
++    if (begin < end) { w->evict_addr[i] = (const void *)begin; w->evict_len[i] = end - begin; }
++}
+ 
+ /* ── Minimal JSON parser for the manifest's shape ────────────────────────── */
+ 
+@@ -362,6 +400,17 @@
+         w->f32  = (const float *)(mf->base + e->offset);
+         break;
+     }
++    if (mf->paging && mf->paging->effective) {
++        w->paging = mf->paging;
++        if (w->compact) eviction_span(mf, w, 0, w->compact, (size_t)e->compact_bytes);
++        else if (w->kind == P2_W_FV) {
++            eviction_span(mf, w, 0, w->signs, KN / 4);
++            eviction_span(mf, w, 1, w->flags, KN / 8);
++        } else if (w->kind == P2_W_I8) eviction_span(mf, w, 0, w->q8, KN);
++        else eviction_span(mf, w, 0, w->f32, KN * sizeof(float));
++        p2_weight_evict(w); /* Bound compact-validation RSS during loading too. */
++        if (__atomic_load_n(&mf->paging->failures, __ATOMIC_RELAXED)) mf->errors++;
++    }
+ }
+ 
+ /* int8 table [rows, cols] with one scale per row, expanded to an fp32 buffer that the model owns: w = q · scale, the
+@@ -452,6 +501,17 @@
+  * frees. On failure whatever the loader allocated is released; the map, if any, is the wrapper's to drop. */
+ static int load_from(P2Model *m, const char *json, const char *label, const void *bin, size_t bin_len)
+ {
++    const char *evict = getenv("P2_EVICT_WEIGHTS"), *cache = getenv("P2_CACHE_CODES");
++    m->paging.requested = evict && evict[0] && evict[0] != '0';
++    if (m->paging.requested) {
++        long page = sysconf(_SC_PAGESIZE);
++        if (!m->map || m->map != bin || m->map_len != bin_len || page <= 0 ||
++            (cache && cache[0] && cache[0] != '0')) {
++            fprintf(stderr, "weights: P2_EVICT_WEIGHTS requires owned file mmap and P2_CACHE_CODES=0\n");
++            return -1;
++        }
++        m->paging.effective = 1; m->paging.page_size = (size_t)page;
++    }
+     Manifest mf;
+     memset(&mf, 0, sizeof(mf));
+     mf.entries = parse_manifest(json, &mf.n);
+@@ -470,6 +530,7 @@
+ 
+     mf.base = (const char *)bin;
+     mf.size = bin_len;
++    mf.paging = &m->paging;
+ 
+     int n_fv = 0, n_i8 = 0;
+     for (int i = 0; i < mf.n; i++) {
+@@ -564,7 +625,6 @@
+         return -1;
+     }
+ 
+-    const char *cache = getenv("P2_CACHE_CODES");
+     if (cache && cache[0] && cache[0] != '0') {
+         size_t bytes = p2_cache_codes(m);
+         if (p2_verbose) fprintf(stderr, "weights: int8 codes pre-packed, %.0f MB\n", bytes / 1e6);
+diff --git a/csrc/tensor_ops.c b/csrc/tensor_ops.c
+--- a/csrc/tensor_ops.c
++++ b/csrc/tensor_ops.c
+@@ -43,6 +43,7 @@
+         p2_sgemm(P2_NO_TRANS, P2_NO_TRANS, M, N, K, alpha, A, K, W->f32, N, beta, C, N);
+         break;
+     }
++    p2_weight_evict(W); /* All GEMM pool workers have joined before return. */
+ }
+ 
+ void p2_wmatmul_q8a(const QuantA *A, const Weight *W, float *C, float alpha, float beta)
+@@ -60,6 +61,7 @@
+         fprintf(stderr, "p2_wmatmul_q8a: fp32 weight has no int8 path\n");
+         abort();
+     }
++    p2_weight_evict(W);
+ }
+ 
+ /* ── Row GEMV: y = W x ──────────────────────────────────────────────────── */

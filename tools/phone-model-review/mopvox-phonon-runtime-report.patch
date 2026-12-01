@@ -1,0 +1,22 @@
+--- a/app/src/main/kotlin/com/mopvox/EngineHost.kt
++++ b/app/src/main/kotlin/com/mopvox/EngineHost.kt
+@@ -411,6 +411,19 @@
+                             else -> "kotlin"
+                         })
+                         .put("phonon_open_ms", if (job.mode == Mode.PHONON) phonon?.openMs ?: JSONObject.NULL else JSONObject.NULL)
++                        .put("phonon_runtime", if (job.mode == Mode.PHONON) phonon?.let {
++                            JSONObject().put("code_profile", Phonon.CODE_PROFILE)
++                                .put("threads", it.threads).put("cache_codes", it.cacheCodes)
++                                .put("memory_map", it.memoryMap).put("packed_decoder", it.packedDecoder)
++                                .put("subsample_block", it.subsampleBlock)
++                                .put("attention_query_block", it.attentionQueryBlock)
++                                .put("evict_weights", it.evictWeights)
++                                .put("additional_audio_or_attention_cuts", false)
++                        } ?: JSONObject.NULL else JSONObject.NULL)
++                        .put("nemotron_runtime", if (job.mode.isNemotron) nemotron?.let {
++                            JSONObject().put("memory_profile", it.memoryProfile).put("intra_threads", it.intraThreads)
++                                .put("prepacking", it.prepacking)
++                        } ?: JSONObject.NULL else JSONObject.NULL)
+                         .put("diagnostics", nemotronDiagnostics)
+                         .put("raw", raw)
+                         .put("text", text)

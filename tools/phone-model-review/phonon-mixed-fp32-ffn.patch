@@ -1,0 +1,16 @@
+diff --git a/csrc/encoder.c b/csrc/encoder.c
+--- a/csrc/encoder.c
++++ b/csrc/encoder.c
+@@ -338,7 +338,11 @@ static void feed_forward(const float *norm_w, const float *norm_b, const FFWeights *
+     float *h = ws_get(&a, (size_t)T * FF);
+ 
+     QuantA qa;
+-    if (p2_quant_prepare(&qa, T, D) == 0) {
++    /* Bark Plus retains four seven-symbol FFN matrices as exact FP32. They
++     * use the existing FP32 branch; prequantized-A dispatch cannot read them.
++     * Five-value and int8 models keep the original fast path unchanged. */
++    if (ff->linear1_w.kind != P2_W_F32 && ff->linear2_w.kind != P2_W_F32 &&
++        p2_quant_prepare(&qa, T, D) == 0) {
+         p2_layer_norm_quant_rows(x, norm_w, norm_b, &qa, T, D);
+         p2_wmatmul_q8a(&qa, &ff->linear1_w, h, 1.0f, 0.0f);
+         QuantA qh;

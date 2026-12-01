@@ -1,0 +1,76 @@
+--- a/app/src/main/kotlin/com/mopvox/PhononTrialActivity.kt
++++ b/app/src/main/kotlin/com/mopvox/PhononTrialActivity.kt
+@@ -26,6 +26,10 @@
+ private val trialRoot get() = File(Paths.root, "mopvox/phonon-trial")
+ private val phononModel get() = File(Paths.root, "models/phonon-2-c")
+ private val phonon25Model get() = File(Paths.root, "models/phonon-2.5-english-c")
++private val reduxModel get() = File(Paths.root, "models/parakeet-redux-2bit")
++private val reduxW2a8Model get() = File(Paths.root, "models/parakeet-redux-2bit-w2a8")
++private fun reduxMissing(directory: File) = listOf("encoder-model.int2.onnx", "decoder_joint-model.onnx", "nemo128.onnx", "vocab.txt")
++    .filterNot { File(directory, it).isFile }
+ private val nemotronCompactModel get() = File(Paths.root, "models/nemotron-speech-en-0.6b-ebe59e5a-1120ms-int4-compact")
+ private fun referenceFor(audio: File) = File(audio.parentFile, audio.nameWithoutExtension + ".reference.md")
+ 
+@@ -48,11 +52,15 @@
+             val phononMissing = Phonon.missing(phononModel)
+             val phonon25Missing = Phonon.missing(phonon25Model)
+             val parakeetMissing = Parakeet.missing(Paths.parakeet)
++            val reduxFilesMissing = reduxMissing(reduxModel)
++            val reduxW2a8FilesMissing = reduxMissing(reduxW2a8Model)
+             val nemotronAugMissing = Nemotron.missing(Paths.nemotronAug)
+             val nemotronCompactMissing = Nemotron.missing(nemotronCompactModel)
+             text("Phonon 2: " + if (phononMissing.isEmpty()) "files ready" else "missing ${phononMissing.joinToString()} in $phononModel")
+             text("Phonon 2.5 English: " + if (phonon25Missing.isEmpty()) "files ready" else "missing ${phonon25Missing.joinToString()} in $phonon25Model")
+             text("Parakeet: " + if (parakeetMissing.isEmpty()) "files ready" else "missing ${parakeetMissing.joinToString()} in ${Paths.parakeet}")
++            text("Redux 2-bit: " + if (reduxFilesMissing.isEmpty()) "files ready" else "missing ${reduxFilesMissing.joinToString()}")
++            text("Redux 2-bit + int8 activations: " + if (reduxW2a8FilesMissing.isEmpty()) "files ready" else "missing ${reduxW2a8FilesMissing.joinToString()}")
+             text("Nemotron Aug: " + if (nemotronAugMissing.isEmpty()) "files ready" else "missing ${nemotronAugMissing.joinToString()}")
+             text("Nemotron compact: " + if (nemotronCompactMissing.isEmpty()) "files ready" else "missing ${nemotronCompactMissing.joinToString()}")
+             text("Nemotron compares the original and compact encoder graphs with caches continuous across the full WAV, four threads. Wait for the compact model folder to sync.")
+@@ -62,6 +70,8 @@
+                 if (referenceFor(file).isFile) text("Script comparison available: words, casing and initials.")
+                 for ((label, target, ready) in listOf(
+                     Triple("Test Parakeet", ParakeetRunActivity::class.java, parakeetMissing.isEmpty()),
++                    Triple("Redux · exact 2-bit", ReduxRunActivity::class.java, reduxFilesMissing.isEmpty()),
++                    Triple("Redux · 2-bit / int8 activations", ReduxW2a8RunActivity::class.java, reduxW2a8FilesMissing.isEmpty()),
+                     Triple("Test Phonon 2", PhononRunActivity::class.java, phononMissing.isEmpty()),
+                     Triple("Phonon 2.5 · 4 threads (current)", Phonon25RunActivity::class.java, phonon25Missing.isEmpty()),
+                     Triple("Nemotron Aug · original graph", NemotronAugRunActivity::class.java, nemotronAugMissing.isEmpty()),
+@@ -91,6 +101,8 @@
+ 
+ class PhononRunActivity : TrialRunActivity() { override val engineName get() = "phonon" }
+ class Phonon25RunActivity : TrialRunActivity() { override val engineName get() = "phonon-2.5-english" }
++class ReduxRunActivity : TrialRunActivity() { override val engineName get() = "redux-2bit" }
++class ReduxW2a8RunActivity : TrialRunActivity() { override val engineName get() = "redux-2bit-w2a8" }
+ class ParakeetRunActivity : TrialRunActivity() { override val engineName get() = "parakeet" }
+ class NemotronAugRunActivity : TrialRunActivity() { override val engineName get() = "nemotron-aug" }
+ class NemotronCompactRunActivity : TrialRunActivity() { override val engineName get() = "nemotron-aug-compact" }
+@@ -154,6 +166,8 @@
+         val modelDirectory = when (engineName) {
+             "phonon" -> phononModel
+             "phonon-2.5-english" -> phonon25Model
++            "redux-2bit" -> reduxModel
++            "redux-2bit-w2a8" -> reduxW2a8Model
+             "nemotron-aug" -> Paths.nemotronAug
+             "nemotron-aug-compact" -> nemotronCompactModel
+             else -> Paths.parakeet
+@@ -251,7 +265,7 @@
+                 Phonon.load(modelDirectory, phononThreads, cacheCodes).also { model = it }::transcribeCapture
+             } else {
+                 // The crate's Parakeet, the keyboard's since the Kotlin port retired (11-23).
+-                val handle = DecisionNative.createParakeet(Paths.parakeet, File(Paths.root, "john-vocab.md"), 4)
++                val handle = DecisionNative.createParakeet(modelDirectory, File(Paths.root, "john-vocab.md"), 4)
+                 model = AutoCloseable { DecisionNative.close(handle) }
+                 val crate: (FloatArray) -> String = { audio -> DecisionNative.transcribeRaw(handle, audio) }
+                 crate
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -47,6 +47,8 @@
+         <activity android:name=".Phonon25RunActivity" android:process=":trial_phonon25" android:configChanges="orientation|screenSize" android:exported="false" />
+         <activity android:name=".NemotronAugRunActivity" android:process=":trial_nemotron_aug" android:configChanges="orientation|screenSize" android:exported="false" />
+         <activity android:name=".NemotronCompactRunActivity" android:process=":trial_nemotron_compact" android:configChanges="orientation|screenSize" android:exported="false" />
++        <activity android:name=".ReduxRunActivity" android:process=":trial_redux" android:configChanges="orientation|screenSize" android:exported="false" />
++        <activity android:name=".ReduxW2a8RunActivity" android:process=":trial_redux_w2a8" android:configChanges="orientation|screenSize" android:exported="false" />
+         <activity android:name=".ParakeetRunActivity" android:process=":trial_parakeet" android:configChanges="orientation|screenSize" android:exported="false" />
+ 
+         <service

@@ -1,0 +1,137 @@
+[
+  {
+    "backend": "Redux / Kestrel packed CPU",
+    "threads": 4,
+    "load_s": 3.9065063379821368,
+    "peak_rss_kib": 1057716,
+    "runs": [
+      {
+        "audio_s": 3.0,
+        "repeat": 0,
+        "decode_s": 0.21177234302740544,
+        "output_characters": 41
+      },
+      {
+        "audio_s": 3.0,
+        "repeat": 1,
+        "decode_s": 0.18677969701820984,
+        "output_characters": 41
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 0,
+        "decode_s": 0.5098720090463758,
+        "output_characters": 91
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 1,
+        "decode_s": 0.5207853200263344,
+        "output_characters": 91
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 0,
+        "decode_s": 1.7410424079862423,
+        "output_characters": 280
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 1,
+        "decode_s": 1.6788988430052996,
+        "output_characters": 280
+      }
+    ],
+    "scope": "desktop exploratory timings; no independent word-error score"
+  },
+  {
+    "backend": "Bark Clean / sherpa-onnx int8",
+    "threads": 4,
+    "load_s": 2.484828930988442,
+    "peak_rss_kib": 1585952,
+    "runs": [
+      {
+        "audio_s": 3.0,
+        "repeat": 0,
+        "decode_s": 0.219228915986605,
+        "output_characters": 0
+      },
+      {
+        "audio_s": 3.0,
+        "repeat": 1,
+        "decode_s": 0.22173551202286035,
+        "output_characters": 0
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 0,
+        "decode_s": 0.7101795309572481,
+        "output_characters": 62
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 1,
+        "decode_s": 0.6962966339779086,
+        "output_characters": 62
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 0,
+        "decode_s": 2.2318892829935066,
+        "output_characters": 285
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 1,
+        "decode_s": 2.284503520990256,
+        "output_characters": 285
+      }
+    ],
+    "scope": "desktop exploratory timings; no independent word-error score"
+  },
+  {
+    "backend": "Bark Plus / Transformers FP32",
+    "threads": 4,
+    "load_s": 25.20137403899571,
+    "peak_rss_kib": 3257472,
+    "runs": [
+      {
+        "audio_s": 3.0,
+        "repeat": 0,
+        "decode_s": 0.6020011089858599,
+        "output_characters": 40
+      },
+      {
+        "audio_s": 3.0,
+        "repeat": 1,
+        "decode_s": 0.5178156359470449,
+        "output_characters": 40
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 0,
+        "decode_s": 1.1105987150222063,
+        "output_characters": 72
+      },
+      {
+        "audio_s": 10.0,
+        "repeat": 1,
+        "decode_s": 1.1244693779735826,
+        "output_characters": 72
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 0,
+        "decode_s": 2.9255974090192467,
+        "output_characters": 285
+      },
+      {
+        "audio_s": 30.0,
+        "repeat": 1,
+        "decode_s": 2.879965975007508,
+        "output_characters": 285
+      }
+    ],
+    "scope": "desktop exploratory timings; no independent word-error score"
+  }
+]

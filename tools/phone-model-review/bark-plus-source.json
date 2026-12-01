@@ -1,0 +1,26 @@
+{
+  "repo": "LoyalAI/Underdog-Bark-3.0-Plus",
+  "revision": "28a7d4234146b0f01c11e0c6b72dfa29028a4758",
+  "files": {
+    "README.md": {
+      "bytes": 12701,
+      "sha256": "222a6b87227e0d60db3122f6cfcb170b8916fa7756993cfab1f6e6e10e51dbe5"
+    },
+    "LICENSE": {
+      "bytes": 19347,
+      "sha256": "41003d4a74749c0220e33dd415042164b5a1093ed401f36277234f772d22d3d0"
+    },
+    "NOTICE": {
+      "bytes": 757,
+      "sha256": "464c44f53383550a83aae3b9d3d201fbbb0103bc33021852880cf936fa0bc63a"
+    },
+    "bark_loader.py": {
+      "bytes": 5820,
+      "sha256": "e86b7f130bec1a8fa14dd315cfce95785b890dbd30000f6ceb2597fdd4312b02"
+    },
+    "model.bark": {
+      "bytes": 179524845,
+      "sha256": "fdd9f1052e4fdead07d71e8cd2138813eb0c209fd6ff8b1b6f47737e1e501857"
+    }
+  }
+}

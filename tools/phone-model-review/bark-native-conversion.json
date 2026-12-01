@@ -1,0 +1,17 @@
+{
+  "matrices_value_checked": 273,
+  "weights_bytes": 315988504,
+  "peak_rss_kib": 511468,
+  "kind_counts": {
+    "five_value": 212,
+    "int8": 9,
+    "float32": 358
+  },
+  "source": "/tmp/transcrust-model-review-2026-11-29/bark-plus",
+  "destination": "/tmp/transcrust-model-review-2026-11-29/bark-plus-native",
+  "sha256": {
+    "weights.bin": "64b8e823f7e97a9c91c5dcc26d49d6097f6b8fdb08c766df2ee698b1955cf9a7",
+    "weights.json": "f3010dd667d76410c8bfc9d0dfc619ded716c0330d30d71d986eb3639b2e90d6",
+    "tokens.txt": "04d756a9b6601bde84944f64609fb1d379f86731289ff083ecd9d68ddf5cdc2f"
+  }
+}

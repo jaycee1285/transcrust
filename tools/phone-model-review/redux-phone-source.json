@@ -1,0 +1,75 @@
+{
+  "source": "moondream/parakeet-redux",
+  "revision": "2bf128600aac4b16946f7ed8372e56117fe5e23b",
+  "exporter_revision": "1c285ba78d6f1880803f65355133a5ad3559a407",
+  "license": "CC-BY-4.0",
+  "bits": 2,
+  "accuracy_level": 0,
+  "preprocessor": "source Photon recipe, feature axis trimmed to valid length, batch1",
+  "decoder": "original exported FP32, unchanged",
+  "files": {
+    "nemo128.onnx": {
+      "bytes": 1223678,
+      "sha256": "04f5e7c81a6282a986d239f113d4254344a37cae98bb9ed3caa7ebc979fe360f"
+    },
+    "encoder-model.int2.onnx": {
+      "bytes": 192740432,
+      "sha256": "a2a8becdaafae947f6ddf3fac37f493268fb3ae20e3d0cbbddb7e2f4816a4de0"
+    },
+    "decoder_joint-model.onnx": {
+      "bytes": 72550593,
+      "sha256": "711f56374266a5d150772e8b240bf172edf5d33b09c10477aedf287be4b1efa3"
+    },
+    "vocab.txt": {
+      "bytes": 93939,
+      "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+    },
+    "config.json": {
+      "bytes": 375,
+      "sha256": "e60de0cfc9312c67f1da0e31b2d01407a5535f6a9127d88b2d2358eba6f545e0"
+    }
+  },
+  "export_checks": {
+    "encoder_max_abs_diff": 1.3e-07,
+    "vad_max_abs_diff": 3.6e-07,
+    "joint_logits_max_abs_diff": 3.8e-05,
+    "joint_state_max_abs_diff": 5.5e-06,
+    "preprocessor_max_abs_diff": 0.0057,
+    "scope": "pinned exporter synthetic padded batch vs Torch; source frontend is approximate DFT ONNX"
+  },
+  "preprocessor_adapter_check": {
+    "ort": "1.24.3",
+    "cases": [
+      {
+        "samples": 16000,
+        "full_frames": 101,
+        "valid_frames": 100,
+        "trimmed_values_bit_identical": true
+      },
+      {
+        "samples": 16017,
+        "full_frames": 101,
+        "valid_frames": 100,
+        "trimmed_values_bit_identical": true
+      },
+      {
+        "samples": 30720,
+        "full_frames": 193,
+        "valid_frames": 192,
+        "trimmed_values_bit_identical": true
+      },
+      {
+        "samples": 32000,
+        "full_frames": 201,
+        "valid_frames": 200,
+        "trimmed_values_bit_identical": true
+      },
+      {
+        "samples": 48000,
+        "full_frames": 301,
+        "valid_frames": 300,
+        "trimmed_values_bit_identical": true
+      }
+    ]
+  }
+}

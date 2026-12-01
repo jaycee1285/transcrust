@@ -1,0 +1,190 @@
+diff --git a/csrc/decoder.c b/csrc/decoder.c
+index c12b901..af57d1c 100644
+--- a/csrc/decoder.c
++++ b/csrc/decoder.c
+@@ -15,6 +15,42 @@
+ 
+ static const int DURATIONS[P2_N_DURATIONS] = {0, 1, 2, 3, 4};
+ 
++/* Recreate the exact FP32 row before the original dot product. Scaling the
++ * final sum instead would change rounding; retaining whole FP32 tables costs
++ * 69,813,760 bytes. The largest row is 640 floats (2560 bytes) per worker. */
++static const float *decoder_row(const float *dense, const P2PackedRows *packed,
++                                int row, int cols, float *scratch)
++{
++    if (dense) return dense + (size_t)row * cols;
++    const signed char *q = packed->q + (size_t)row * cols;
++    float scale = packed->scales[row];
++    for (int i = 0; i < cols; i++) scratch[i] = (float)q[i] * scale;
++    return scratch;
++}
++struct packed_gemv_args {
++    const P2PackedRows *weights;
++    const float *x;
++    float *y;
++};
++static void packed_gemv_worker(int tid, int nt, void *aux)
++{
++    struct packed_gemv_args *a = (struct packed_gemv_args *)aux;
++    const P2PackedRows *w = a->weights;
++    int first = w->rows * tid / nt, last = w->rows * (tid + 1) / nt;
++    float scratch[P2_JOINT_DIM];
++    for (int row = first; row < last; row++)
++        a->y[row] = p2_dot_f32(decoder_row(NULL, w, row, w->cols, scratch), a->x, w->cols);
++}
++static void decoder_gemv(const float *dense, const P2PackedRows *packed,
++                          const float *x, float *y, int rows, int cols)
++{
++    if (dense) { p2_gemv_rows(dense, x, y, rows, cols); return; }
++    struct packed_gemv_args args = { packed, x, y };
++    if ((size_t)rows * cols >= (2u << 20))
++        p2_parallel(p2_pool(), packed_gemv_worker, &args);
++    else packed_gemv_worker(0, 1, &args);
++}
++
+ #define sigmoid_f p2_sigmoid   /* the clamped one from phonon2.h */
+ 
+ /* LSTM pre-activations for gate rows [r0, r1): gates[r] = W_ih[r]·x + W_hh[r]·h + b_ih[r] + b_hh[r].
+@@ -23,6 +59,7 @@ static const int DURATIONS[P2_N_DURATIONS] = {0, 1, 2, 3, 4};
+ struct lstm_gates_args {
+     const float *x; int input_size;
+     const float *W_ih, *W_hh, *b_ih, *b_hh, *h;
++    const P2PackedRows *packed_ih, *packed_hh;
+     float *gates;
+ };
+ 
+@@ -31,20 +68,21 @@ static void lstm_gates_worker(int tid, int nt, void *aux)
+     struct lstm_gates_args *a = (struct lstm_gates_args *)aux;
+     enum { H = P2_LSTM_HIDDEN };
+     int r0 = (4 * H * tid) / nt, r1 = (4 * H * (tid + 1)) / nt;
++    float scratch_ih[H], scratch_hh[H];
+     for (int r = r0; r < r1; r++)
+-        a->gates[r] = p2_dot_f32(a->W_ih + (size_t)r * a->input_size, a->x, a->input_size)
+-                    + p2_dot_f32(a->W_hh + (size_t)r * H, a->h, H)
++        a->gates[r] = p2_dot_f32(decoder_row(a->W_ih, a->packed_ih, r, a->input_size, scratch_ih), a->x, a->input_size)
++                    + p2_dot_f32(decoder_row(a->W_hh, a->packed_hh, r, H, scratch_hh), a->h, H)
+                     + a->b_ih[r] + a->b_hh[r];
+ }
+ 
+ /* One nn.LSTM step in PyTorch's layout, gate rows ordered i, f, g, o. */
+ static void lstm_step(const float *x, int input_size,
+                       const float *W_ih, const float *W_hh, const float *b_ih, const float *b_hh,
+-                      float *h, float *c)
++                      const P2PackedRows *packed_ih, const P2PackedRows *packed_hh, float *h, float *c)
+ {
+     enum { H = P2_LSTM_HIDDEN };
+     float gates[4 * H];
+-    struct lstm_gates_args a = { x, input_size, W_ih, W_hh, b_ih, b_hh, h, gates };
++    struct lstm_gates_args a = { x, input_size, W_ih, W_hh, b_ih, b_hh, h, packed_ih, packed_hh, gates };
+     p2_parallel(p2_pool(), lstm_gates_worker, &a);
+ 
+     for (int j = 0; j < H; j++) {
+@@ -62,14 +100,15 @@ static void lstm_step(const float *x, int input_size,
+ void p2_decoder_step(const P2Model *m, int token_id, LSTMState *state, float *dec_out)
+ {
+     const DecoderWeights *d = &m->dec;
+-    const float *emb = d->embed_w + (size_t)token_id * P2_EMBED_DIM;
++    float embedding[P2_EMBED_DIM];
++    const float *emb = decoder_row(d->embed_w, &d->packed_embed, token_id, P2_EMBED_DIM, embedding);
+ 
+     lstm_step(emb, P2_EMBED_DIM, d->lstm_w_ih[0], d->lstm_w_hh[0], d->lstm_b_ih[0], d->lstm_b_hh[0],
+-              state->h[0], state->c[0]);
++              &d->packed_lstm_ih[0], &d->packed_lstm_hh[0], state->h[0], state->c[0]);
+     lstm_step(state->h[0], P2_LSTM_HIDDEN, d->lstm_w_ih[1], d->lstm_w_hh[1], d->lstm_b_ih[1], d->lstm_b_hh[1],
+-              state->h[1], state->c[1]);
++              &d->packed_lstm_ih[1], &d->packed_lstm_hh[1], state->h[1], state->c[1]);
+ 
+-    p2_gemv_rows(d->proj_w, state->h[1], dec_out, P2_JOINT_DIM, P2_LSTM_HIDDEN);
++    decoder_gemv(d->proj_w, &d->packed_proj, state->h[1], dec_out, P2_JOINT_DIM, P2_LSTM_HIDDEN);
+     p2_bias_add(dec_out, d->proj_b, P2_JOINT_DIM);
+ }
+ 
+@@ -83,7 +122,7 @@ void p2_joint(const P2Model *m, const float *enc_t, const float *dec_out, float
+         float v = enc_t[i] + dec_out[i];
+         hidden[i] = v > 0.0f ? v : 0.0f;
+     }
+-    p2_gemv_rows(d->head_w, hidden, logits, P2_N_LOGITS, P2_JOINT_DIM);
++    decoder_gemv(d->head_w, &d->packed_head, hidden, logits, P2_N_LOGITS, P2_JOINT_DIM);
+     p2_bias_add(logits, d->head_b, P2_N_LOGITS);
+ }
+ 
+diff --git a/csrc/phonon2.h b/csrc/phonon2.h
+index bec89ba..ae327ee 100644
+--- a/csrc/phonon2.h
++++ b/csrc/phonon2.h
+@@ -186,6 +186,13 @@ typedef struct {
+  * Apple M-series – the per-element widen/convert/multiply outweighs the bytes saved – so the expansion happens once. */
+ #define P2_DEC_OWNED 8   /* fp32 buffers the loader allocates for the decoder */
+ 
++/* Optional lossless decoder rows, expanded into bounded caller scratch. */
++typedef struct {
++    const signed char *q;
++    const float *scales;
++    int rows, cols;
++} P2PackedRows;
++
+ typedef struct {
+     const float *embed_w;                        /* [8193, 640]; row 8192 (blank) is all zeros */
+     const float *lstm_w_ih[P2_LSTM_LAYERS];      /* [2560, 640]  PyTorch layout [4H, in], gate order i, f, g, o */
+@@ -196,6 +203,9 @@ typedef struct {
+     const float *head_w, *head_b;                /* joint head [8198, 640] ([out, in]), [8198] */
+     float       *owned[P2_DEC_OWNED];            /* the expanded tables, freed by p2_free_weights */
+     int          n_owned;
++    P2PackedRows packed_embed;
++    P2PackedRows packed_lstm_ih[P2_LSTM_LAYERS], packed_lstm_hh[P2_LSTM_LAYERS];
++    P2PackedRows packed_proj, packed_head;
+ } DecoderWeights;
+ 
+ typedef struct {
+diff --git a/csrc/weights.c b/csrc/weights.c
+index 08df86f..e3bd73b 100644
+--- a/csrc/weights.c
++++ b/csrc/weights.c
+@@ -332,7 +332,7 @@ static void lookup_weight(Manifest *mf, const char *name, Weight *w, int K, int
+ 
+ /* int8 table [rows, cols] with one scale per row, expanded to an fp32 buffer that the model owns: w = q · scale, the
+  * same fp32 values the converter would have written. */
+-static const float *expand_q8_rows(Manifest *mf, DecoderWeights *dec, const char *name, int rows, int cols)
++static const float *expand_q8_rows(Manifest *mf, DecoderWeights *dec, const char *name, int rows, int cols, P2PackedRows *packed)
+ {
+     const WEntry *e = find_entry(mf, name);
+     if (!e) { fprintf(stderr, "weights: '%s' missing\n", name); mf->errors++; return NULL; }
+@@ -345,6 +345,14 @@ static const float *expand_q8_rows(Manifest *mf, DecoderWeights *dec, const char
+         fprintf(stderr, "weights: '%s' int8 data out of range\n", name);
+         mf->errors++; return NULL;
+     }
++    const char *low_memory = getenv("P2_PACKED_DECODER");
++    if (low_memory && low_memory[0] && low_memory[0] != '0') {
++        packed->q = (const signed char *)(mf->base + e->offset);
++        packed->scales = (const float *)(mf->base + e->scales_offset);
++        packed->rows = rows;
++        packed->cols = cols;
++        return NULL;   /* decoder reads this table through its packed descriptor */
++    }
+     if (dec->n_owned >= P2_DEC_OWNED) {
+         fprintf(stderr, "weights: too many expanded decoder tables\n");
+         mf->errors++; return NULL;
+@@ -497,18 +505,18 @@ static int load_from(P2Model *m, const char *json, const char *label, const void
+     F(enc.projector_b, "encoder_projector.bias", P2_JOINT_DIM);
+ 
+     DecoderWeights *dec = &m->dec;
+-    dec->embed_w = expand_q8_rows(&mf, dec, "decoder.embedding.weight", P2_VOCAB, P2_EMBED_DIM);
++    dec->embed_w = expand_q8_rows(&mf, dec, "decoder.embedding.weight", P2_VOCAB, P2_EMBED_DIM, &dec->packed_embed);
+     for (int l = 0; l < P2_LSTM_LAYERS; l++) {
+         char buf[128];
+         int in = l == 0 ? P2_EMBED_DIM : H;
+-        snprintf(buf, sizeof(buf), "decoder.lstm.weight_ih_l%d", l); dec->lstm_w_ih[l] = expand_q8_rows(&mf, dec, buf, 4 * H, in);
+-        snprintf(buf, sizeof(buf), "decoder.lstm.weight_hh_l%d", l); dec->lstm_w_hh[l] = expand_q8_rows(&mf, dec, buf, 4 * H, H);
++        snprintf(buf, sizeof(buf), "decoder.lstm.weight_ih_l%d", l); dec->lstm_w_ih[l] = expand_q8_rows(&mf, dec, buf, 4 * H, in, &dec->packed_lstm_ih[l]);
++        snprintf(buf, sizeof(buf), "decoder.lstm.weight_hh_l%d", l); dec->lstm_w_hh[l] = expand_q8_rows(&mf, dec, buf, 4 * H, H, &dec->packed_lstm_hh[l]);
+         snprintf(buf, sizeof(buf), "decoder.lstm.bias_ih_l%d",   l); dec->lstm_b_ih[l] = lookup_f32(&mf, buf, 4 * H);
+         snprintf(buf, sizeof(buf), "decoder.lstm.bias_hh_l%d",   l); dec->lstm_b_hh[l] = lookup_f32(&mf, buf, 4 * H);
+     }
+-    dec->proj_w = expand_q8_rows(&mf, dec, "decoder.decoder_projector.weight", P2_JOINT_DIM, H);
++    dec->proj_w = expand_q8_rows(&mf, dec, "decoder.decoder_projector.weight", P2_JOINT_DIM, H, &dec->packed_proj);
+     F(dec.proj_b, "decoder.decoder_projector.bias", P2_JOINT_DIM);
+-    dec->head_w = expand_q8_rows(&mf, dec, "joint.head.weight", P2_N_LOGITS, P2_JOINT_DIM);
++    dec->head_w = expand_q8_rows(&mf, dec, "joint.head.weight", P2_N_LOGITS, P2_JOINT_DIM, &dec->packed_head);
+     F(dec.head_b, "joint.head.bias", P2_N_LOGITS);
+ 
+ #undef F

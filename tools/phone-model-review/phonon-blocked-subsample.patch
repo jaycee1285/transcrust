@@ -1,0 +1,63 @@
+diff --git a/csrc/encoder.c b/csrc/encoder.c
+--- a/csrc/encoder.c
++++ b/csrc/encoder.c
+@@ -181,7 +181,7 @@
+  *   dw Conv2d k3 s2 + pw Conv2d + ReLU → [256, T/8, 16]
+  *   reshape [T', 256·16 = 4096] (channel-major within a frame) → Linear 4096→1024 + bias
+  */
+-static int pre_encode(const SubsamplingWeights *w, const float *mel, int T, float **out_ptr)
++static int pre_encode_full(const SubsamplingWeights *w, const float *mel, int T, float **out_ptr)
+ {
+     int C = P2_SUB_CHANNELS;
+     int H1 = conv_out(T), W1 = conv_out(P2_N_MELS);
+@@ -222,6 +222,42 @@
+ 
+     *out_ptr = x;
+     return Tp;
++}
++
++/* The subsampler has stride 8 and a 15-mel-frame receptive field. Work on
++ * bounded slices of the already normalized full-take mel tensor, with an
++ * eight-frame halo on each side. Crop starts stay on the global stride grid;
++ * only interior output rows are retained. Full conformer attention still sees
++ * the complete subsampled sequence. This is allocation blocking, not audio or
++ * attention chunking. P2_SUBSAMPLE_BLOCK=0 preserves the reference allocation. */
++static int pre_encode(const SubsamplingWeights *w, const float *mel, int T, float **out_ptr)
++{
++    const char *setting = getenv("P2_SUBSAMPLE_BLOCK");
++    int block = setting ? atoi(setting) : 0;
++    int total = conv_out(conv_out(conv_out(T)));
++    if (block <= 0 || total <= block) return pre_encode_full(w, mel, T, out_ptr);
++    if (block > 128) block = 128;
++    float *out = alloc_f((size_t)total * P2_D_MODEL);
++    for (int first = 0; first < total; first += block) {
++        int last = first + block;
++        if (last > total) last = total;
++        int mel_first = first > 0 ? (first - 1) * P2_SUB_FACTOR : 0;
++        int mel_last = (last + 1) * P2_SUB_FACTOR;
++        if (mel_last > T) mel_last = T;
++        float *piece;
++        int piece_rows = pre_encode_full(w, mel + (size_t)mel_first * P2_N_MELS,
++                                         mel_last - mel_first, &piece);
++        int skip = first - mel_first / P2_SUB_FACTOR;
++        if (skip < 0 || skip + last - first > piece_rows) {
++            free(piece); free(out); return -1;
++        }
++        memcpy(out + (size_t)first * P2_D_MODEL,
++               piece + (size_t)skip * P2_D_MODEL,
++               (size_t)(last - first) * P2_D_MODEL * sizeof(float));
++        free(piece);
++    }
++    *out_ptr = out;
++    return total;
+ }
+ 
+ /* ── Parallel-for over row ranges ────────────────────────────────────────── */
+@@ -730,6 +766,7 @@
+ {
+     float *x;
+     int Tp = pre_encode(&m->enc.subsampling, mel, n_frames, &x);
++    if (Tp < 0) return -1;
+ 
+     if (chunked) {
+         if (p2_verbose)
