@@ -8,6 +8,8 @@ fi
 REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="transcrust"
 REPO="jaycee1285/transcrust"
+# Pinned on purpose (John): every release re-uploads to v0.1.0, so a rebuild only
+# changes the sha256 in ~/repos/config/tauri.nix. Never bump this.
 VERSION="0.1.0"
 TAG="v${VERSION}"
 ARCH="$(uname -m)"

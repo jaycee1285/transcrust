@@ -50,8 +50,13 @@ impl Observer {
         echo_stderr: bool,
         name: &str,
     ) -> Result<Self, String> {
-        let log_dir = std::env::current_dir()
-            .map_err(|e| format!("failed to read cwd: {e}"))?
+        // ~/.local/state/transcrust/logs, never the launch directory: these logs
+        // hold dictated text, and a run from the repo used to drop them beside the
+        // code (household data stays out of the repo tree, AGENTS.md).
+        let log_dir = dirs::state_dir()
+            .or_else(dirs::data_dir)
+            .ok_or("no XDG state or data directory for logs")?
+            .join("transcrust")
             .join("logs");
         fs::create_dir_all(&log_dir).map_err(|e| format!("failed to create log dir: {e}"))?;
 

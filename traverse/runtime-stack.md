@@ -63,7 +63,8 @@ existing dispatch. See its crate README for measurements.
 - Startup budget is 30s, per-utterance budget is 15s. On model failure or
   cancellation, rule edits survive and unresolved candidates are left as heard.
   ORT RunOptions terminates timed-out runs. Model failures require a restart to retry.
-- `logs/decisions.jsonl` records full raw/input/output, contexts, choices and timing.
+- Logs live in `~/.local/state/transcrust/logs/` (since 2026-12-02; before that, `logs/`
+  under the launch directory). `decisions.jsonl` records full raw/input/output, contexts, choices and timing.
   Last-dictation raw/delivered fields remain distinct; wait includes adjudication.
 - `--fix TEXT --dec` exercises the same text path without injection and writes
   `logs/dec-probe.log`. John's earlier serial-adapter live session reached
