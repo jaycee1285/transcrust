@@ -186,6 +186,10 @@ pub struct LoadedParakeet {
     /// word lists so foreign whole-word pieces such as `▁nella` cannot capture an English
     /// take. Empty unless the variable is set.
     masked: Vec<usize>,
+    /// Prediction-network LSTM state as (layers, hidden), read from the joint's
+    /// `input_states_1`. Parakeet v3/Ultra are (2, 640); TranscribePsy2-250M is (1, 640)
+    /// (2026-12-13). Encoder width is read per call from the encoder's output.
+    state_shape: (usize, usize),
 }
 
 fn piece_mask(vocab_width: usize) -> Result<Vec<usize>, String> {
@@ -264,6 +268,15 @@ impl LoadedParakeet {
         if masked.contains(&(vocab.blank_id() as usize)) {
             return Err("piece mask must not contain the blank".into());
         }
+        // [layers, batch, hidden]; batch is the dynamic axis.
+        let state_shape = joint
+            .inputs()
+            .iter()
+            .find(|input| input.name() == "input_states_1")
+            .and_then(|input| input.dtype().tensor_shape().map(|shape| shape.to_vec()))
+            .filter(|shape| shape.len() == 3 && shape[0] > 0 && shape[2] > 0)
+            .map(|shape| (shape[0] as usize, shape[2] as usize))
+            .unwrap_or((2, 640));
         Ok(Self {
             preprocessor,
             encoder,
@@ -271,6 +284,7 @@ impl LoadedParakeet {
             vocab_width: vocab.len(),
             vocab,
             masked,
+            state_shape,
         })
     }
 
@@ -340,13 +354,15 @@ impl LoadedParakeet {
         let (shape, data) = outputs["outputs"]
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("Parakeet encodings were not a float tensor: {e}"))?;
-        if shape.len() != 3 || shape[1] != 1024 {
+        if shape.len() != 3 || shape[1] <= 0 {
             return Err(format!("unexpected Parakeet encoding shape: {shape:?}"));
         }
-        // The graph emits [1, 1024, time]; the decode wants a frame at a time.
+        // The graph emits [1, width, time] (1024 for v3/Ultra, 640 for TranscribePsy2-250M);
+        // the decode wants a frame at a time.
+        let width = shape[1] as usize;
         let time = shape[2] as usize;
-        let mut encodings = Array2::<f32>::zeros((time, 1024));
-        for channel in 0..1024 {
+        let mut encodings = Array2::<f32>::zeros((time, width));
+        for channel in 0..width {
             for step in 0..time {
                 encodings[[step, channel]] = data[channel * time + step];
             }
@@ -355,7 +371,8 @@ impl LoadedParakeet {
     }
 
     fn zero_state(&self) -> DecoderState {
-        (Array3::zeros((2, 1, 640)), Array3::zeros((2, 1, 640)))
+        let (layers, hidden) = self.state_shape;
+        (Array3::zeros((layers, 1, hidden)), Array3::zeros((layers, 1, hidden)))
     }
 
     /// One joint step at encoder frame `encoding`, conditioned on the last
